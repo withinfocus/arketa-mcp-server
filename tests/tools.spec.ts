@@ -33,7 +33,7 @@ const SAMPLE_ARGS: Record<string, unknown> = {
   revision: 'b'.repeat(64),
   answers: { q1: 'Yes' },
   consent: true,
-  idempotencyKey: 'key-12345678',
+  idempotencyKey: 'retry-key-0001',
   limit: 10,
   cursor: 'abc',
 };
@@ -66,49 +66,49 @@ const EXPECTED_REQUESTS: Record<string, ApiRequest> = {
     method: 'POST',
     path: '/classes',
     body: { template_class_id: 'cls_0', starts_at: '2027-01-15T15:00:00Z' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   rename_class: {
     method: 'PATCH',
     path: '/classes/cls_1',
     body: { name: 'New Name' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   create_location: {
     method: 'POST',
     path: '/locations',
     body: { name: 'New Name' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   rename_location: {
     method: 'PATCH',
     path: '/locations/loc_1',
     body: { name: 'New Name' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   create_room: {
     method: 'POST',
     path: '/locations/loc_1/rooms',
     body: { name: 'New Name', capacity: 12 },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   rename_room: {
     method: 'PATCH',
     path: '/locations/loc_1/rooms/room_1',
     body: { name: 'New Name' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   rename_service: {
     method: 'PATCH',
     path: '/services/svc_1',
     body: { name: 'New Name' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   update_instructor: {
     method: 'PATCH',
     path: '/instructors/ins_1',
     body: { name: 'New Name', bio: 'Short bio' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   create_client: {
     method: 'POST',
@@ -136,7 +136,7 @@ const EXPECTED_REQUESTS: Record<string, ApiRequest> = {
     method: 'POST',
     path: '/classes/cls_1/reservations',
     body: { client_id: 'cli_1', purchase_id: 'pur_1' },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   cancel_reservation: {
     method: 'POST',
@@ -155,7 +155,7 @@ const EXPECTED_REQUESTS: Record<string, ApiRequest> = {
       revision: 'b'.repeat(64),
       answers: { q1: 'Yes' },
     },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
   join_appointment_waitlist: {
     method: 'POST',
@@ -169,7 +169,7 @@ const EXPECTED_REQUESTS: Record<string, ApiRequest> = {
       ends_at: '2027-01-15T17:00:00Z',
       consent: true,
     },
-    idempotencyKey: 'key-12345678',
+    idempotencyKey: 'retry-key-0001',
   },
 };
 
