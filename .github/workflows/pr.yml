@@ -224,6 +224,8 @@ jobs:
   unit:
     name: Unit test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Get PR details
@@ -286,6 +288,8 @@ jobs:
   integration:
     name: Integration test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Get PR details
