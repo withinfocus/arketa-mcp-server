@@ -1,0 +1,255 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "name": "@withinfocus/arketa-mcp-server",
+  "version": "1.0.0",
+  "description": "Self-hosted reporting for an Arketa fitness studio, built on Arketa's public Partner API: a weekly brief, clients at risk, KPI scorecards, sales summaries, client overviews, the live schedule and a catalog of sales, attendance, membership and client reports, with 33 read-only tools (write tools are off unless ARKETA_MCP_WRITES=on). Also serves four studio skills over MCP for a weekly review, client retention outreach, a month-end sales review and filling the schedule.",
+  "maintainers": ["withinfocus"],
+  "homepage": "https://github.com/withinfocus/arketa-mcp-server",
+  "repository": "https://github.com/withinfocus/arketa-mcp-server.git",
+  "issues": "https://github.com/withinfocus/arketa-mcp-server/issues",
+  "license": "MIT",
+  "keywords": [
+    "arketa",
+    "fitness-studio",
+    "yoga",
+    "pilates",
+    "studio-management",
+    "reporting",
+    "analytics",
+    "mcp",
+    "skills",
+    "api",
+    "typescript"
+  ],
+  "categories": ["data", "api", "business"],
+  "installation": {
+    "npm": {
+      "package": "@withinfocus/arketa-mcp-server"
+    },
+    "docker": {
+      "image": "ghcr.io/withinfocus/arketa-mcp-server"
+    }
+  },
+  "configuration": {
+    "command": "npx",
+    "args": ["-y", "@withinfocus/arketa-mcp-server"],
+    "env": {
+      "ARKETA_API_KEY": {
+        "description": "Arketa Partner API key (Settings, Integrations, Arketa Partner API)",
+        "required": true,
+        "type": "string"
+      },
+      "ARKETA_PARTNER_ID": {
+        "description": "Your studio's Arketa Partner ID",
+        "required": true,
+        "type": "string"
+      },
+      "ARKETA_MCP_WRITES": {
+        "description": "Set to on, true or 1 to register the write tools (off by default)",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_MCP_SKILLS": {
+        "description": "Set to off, false or 0 to stop serving the studio skills",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_STUDIO_NAME": {
+        "description": "Studio name to use when the Partner API returns none",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_TIMEZONE": {
+        "description": "IANA timezone overriding the studio's own (e.g. America/New_York)",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_HISTORY_START": {
+        "description": "YYYY-MM-DD date where studio history starts for lifetime reports (default: the oldest client record)",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_COUNTS_CHECK_INS": {
+        "description": "true or false: whether the studio checks clients in, overriding detection from the data",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_BOOKING_LOOKBACK_DAYS": {
+        "description": "How many days before a class to search for its booking (default 90)",
+        "required": false,
+        "type": "string"
+      },
+      "ARKETA_MAX_ROSTER_CLASSES": {
+        "description": "Most class rosters one report reads (default 800)",
+        "required": false,
+        "type": "string"
+      }
+    }
+  },
+  "capabilities": {
+    "tools": true,
+    "resources": true,
+    "prompts": false,
+    "extensions": ["io.modelcontextprotocol/skills"]
+  },
+  "tools": [
+    {
+      "name": "get_studio_context",
+      "description": "Get the studio's operating context: identity (name, timezone, currency), locations with rooms, instructors, service types and client tags."
+    },
+    {
+      "name": "get_schedule",
+      "description": "Get the studio's live class calendar for a date range, including future classes, with instructor, location, capacity, booked count and spots remaining per class."
+    },
+    {
+      "name": "get_class",
+      "description": "Get a single scheduled class by id (use get_schedule to find ids): time, instructor, location, capacity, spots remaining, waitlist length and limit, and the hosted booking link."
+    },
+    {
+      "name": "get_class_roster",
+      "description": "Get who is in one scheduled class: per reservation the client's name and clientId, status (checkedIn; booked = reserved but not checked in yet; waitlisted; canceled), lateCancel, checkedInAt, bookedAt and spot, plus counts per status."
+    },
+    {
+      "name": "list_services",
+      "description": "List the studio's configured services (the class, appointment, event and workshop types classes are scheduled from) with experience type and duration."
+    },
+    {
+      "name": "list_offerings",
+      "description": "List the studio's public class packs and memberships with their list price in the studio currency's main unit."
+    },
+    {
+      "name": "list_forms",
+      "description": "List the studio's forms with id, name, enabled state and question schema (id, question, type, required, options)."
+    },
+    {
+      "name": "list_form_responses",
+      "description": "List form submissions, newest first: by default across all forms, or pass formId (from list_forms) for one."
+    },
+    {
+      "name": "get_client_forms",
+      "description": "Get the forms one client has filled out, with their answers and submission dates, across all of the studio's forms."
+    },
+    {
+      "name": "search_clients",
+      "description": "Find clients in this studio by exact email, or by a case-insensitive search across name, email and phone."
+    },
+    {
+      "name": "get_client",
+      "description": "Get a single client's profile by id (use search_clients to find the id): name, contact details, date of birth, marketing opt-ins, lifecycle stage and current tags as { id, name }."
+    },
+    {
+      "name": "get_clients",
+      "description": "Profiles for up to 100 client ids in one call: use this after a report returns client ids, never get_client once per id."
+    },
+    {
+      "name": "get_client_purchases",
+      "description": "Get one client's packs and memberships with name, type, list price, credits remaining, status and expiry (`neverExpires: true` when it has none)."
+    },
+    {
+      "name": "get_client_reservations",
+      "description": "Get one client's booking history, most recent first: class name, start time, instructor, location, status (checkedIn, booked, waitlisted, canceled) and late-cancel flag."
+    },
+    {
+      "name": "client_overview",
+      "description": "Everything about one client in one call: profile and reachability (canEmail/canText), active memberships and packs, credits left, classesAttended, last visit and next booking, and spend over the last year."
+    },
+    {
+      "name": "find_clients_by_tag_or_segment",
+      "description": "List the clients who have a client tag (by name or id), with the total."
+    },
+    {
+      "name": "find_payment",
+      "description": "Look up one payment by its payment id, or by Stripe invoice id (in_...): amount, refunds, status, date, client, category, pricing option, channel and seller."
+    },
+    {
+      "name": "list_reports",
+      "description": "Catalog of report datasets grouped by business domain, including the Arketa reports this server cannot compute (marked available: false with the reason and the closest alternative)."
+    },
+    {
+      "name": "describe_report",
+      "description": "Describe a single report dataset: the filterable fields (type and valid operators), the date field a startDate/endDate range applies to, the aggregate and segment fields, parameters, and what it cannot cover."
+    },
+    {
+      "name": "run_report",
+      "description": "Run a report and return aggregates over the FULL result plus a sample of rows."
+    },
+    {
+      "name": "studio_kpis",
+      "description": "One-call scorecard for a period: gross revenue, refunds, revenue after refunds, bookings, visits, new clients and new memberships, each against a previous period, plus current active members and recurring revenue at list price."
+    },
+    {
+      "name": "sales_summary",
+      "description": "Sales for a period broken down by category, pricing option and client source, plus refunds and tips, each against a comparison period."
+    },
+    {
+      "name": "schedule_attention",
+      "description": "Under-filled classes, classes with waitlists and classes with no teacher in the next few days, read live from the schedule."
+    },
+    {
+      "name": "clients_at_risk",
+      "description": "Who might not renew: past-due memberships, memberships set to cancel or ending soon, lapsed regulars and packs about to expire with credits left."
+    },
+    {
+      "name": "studio_brief",
+      "description": "One-call weekly brief of what needs the owner's attention, ranked by estimated dollars at stake: past-due memberships, memberships cancelling or ending, lapsed regulars, packs expiring unused, and the next 3 days of under-filled classes."
+    },
+    {
+      "name": "list_rooms",
+      "description": "List the rooms at one studio location, with capacity (null when uncapped)."
+    },
+    {
+      "name": "get_class_booking_link",
+      "description": "Get the hosted checkout URL a client can open to book (or join the waitlist for) a future public class."
+    },
+    {
+      "name": "get_appointment_availability",
+      "description": "Find open appointment times for one public appointment service on one day (studio timezone)."
+    },
+    {
+      "name": "get_appointment_booking_link",
+      "description": "Get the hosted booking URL for an appointment service, where the client picks a time and checks out."
+    },
+    {
+      "name": "check_class_eligibility",
+      "description": "Screen whether a client can book a class with one of their purchases: returns blockers and the purchase's remaining credits."
+    },
+    {
+      "name": "get_client_waiver",
+      "description": "Check whether a client has a waiver on file and when it was filed."
+    },
+    {
+      "name": "get_waiver_link",
+      "description": "Get the URL of the studio's blank hosted waiver, for a member to open and sign."
+    },
+    {
+      "name": "get_reservation",
+      "description": "Retrieve one reservation and its current status."
+    }
+  ],
+  "skills": [
+    {
+      "name": "client-retention-outreach",
+      "description": "Finds clients at risk of leaving, reviews each one and drafts personal messages for the owner to send from Arketa."
+    },
+    {
+      "name": "fill-the-schedule",
+      "description": "Finds under-filled, waitlisted and unstaffed classes, checks how those slots usually fill and plans who to invite."
+    },
+    {
+      "name": "month-end-sales-review",
+      "description": "A month's revenue against last month and last year, what sold, refunds, failed payments and membership churn."
+    },
+    {
+      "name": "weekly-studio-review",
+      "description": "A Monday review: what needs attention this week, last week's numbers and the next few days of the schedule."
+    }
+  ],
+  "author": {
+    "name": "Matt Bishop",
+    "email": "matt@withinfocus.com"
+  },
+  "requirements": {
+    "node": "~26",
+    "pnpm": "~12"
+  }
+}

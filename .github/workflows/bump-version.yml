@@ -1,0 +1,149 @@
+name: Bump Version
+
+on:
+  workflow_dispatch: # checkov:skip=CKV_GHA_7:Input only used to select PR for validation, does not affect build output
+    inputs:
+      bump_type:
+        description: "Version bump type"
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions: {}
+
+jobs:
+  bump-version:
+    name: Bump Version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Get current version
+        id: current-version
+        run: |
+          CURRENT_VERSION=$(jq -r '.version' package.json)
+          echo "version=$CURRENT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Current version: $CURRENT_VERSION"
+
+      - name: Calculate new version
+        id: new-version
+        env:
+          BUMP_TYPE: ${{ github.event.inputs.bump_type }}
+        run: |
+          CURRENT_VERSION="${{ steps.current-version.outputs.version }}"
+
+          # Split version into parts
+          IFS='.' read -r -a version_parts <<< "$CURRENT_VERSION"
+          MAJOR="${version_parts[0]}"
+          MINOR="${version_parts[1]}"
+          PATCH="${version_parts[2]}"
+
+          # Calculate new version based on bump type
+          if [ "$BUMP_TYPE" = "major" ]; then
+            MAJOR=$((MAJOR + 1))
+            MINOR=0
+            PATCH=0
+          elif [ "$BUMP_TYPE" = "minor" ]; then
+            MINOR=$((MINOR + 1))
+            PATCH=0
+          elif [ "$BUMP_TYPE" = "patch" ]; then
+            PATCH=$((PATCH + 1))
+          fi
+
+          NEW_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+          echo "New version: $NEW_VERSION"
+
+      - name: Update package.json
+        run: |
+          jq '.version = "${{ steps.new-version.outputs.version }}"' package.json > package.json.tmp
+          mv package.json.tmp package.json
+          echo "✓ Updated package.json"
+
+      - name: Update glama.json
+        run: |
+          jq '.version = "${{ steps.new-version.outputs.version }}"' glama.json > glama.json.tmp
+          mv glama.json.tmp glama.json
+          echo "✓ Updated glama.json"
+
+      - name: Update server.json
+        run: |
+          jq '.version = "${{ steps.new-version.outputs.version }}" | .packages[0].version = "${{ steps.new-version.outputs.version }}"' server.json > server.json.tmp
+          mv server.json.tmp server.json
+          echo "✓ Updated server.json"
+
+      # The plugin pins the npm release it runs, so both move with the version.
+      - name: Update Claude plugin
+        run: |
+          VERSION="${{ steps.new-version.outputs.version }}"
+          jq --arg v "$VERSION" '.version = $v' plugin/.claude-plugin/plugin.json > plugin.json.tmp
+          mv plugin.json.tmp plugin/.claude-plugin/plugin.json
+          jq --arg v "$VERSION" '.mcpServers.arketa.args |= map(if startswith("@withinfocus/arketa-mcp-server@") then "@withinfocus/arketa-mcp-server@" + $v else . end)' plugin/.mcp.json > mcp.json.tmp
+          mv mcp.json.tmp plugin/.mcp.json
+          echo "✓ Updated Claude plugin"
+
+      # jq reformats the JSON it rewrites, which does not always match Prettier
+      # (it expands short arrays in glama.json). Normalize before committing so
+      # the bump does not leave main failing the lint job.
+      - name: Format updated files
+        run: |
+          PRETTIER_VERSION=$(jq -r '.devDependencies.prettier' package.json)
+          npx --yes "prettier@${PRETTIER_VERSION}" --write package.json glama.json server.json plugin/.claude-plugin/plugin.json plugin/.mcp.json
+          echo "✓ Formatted updated files"
+
+      - name: Configure Git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create branch and commit changes
+        run: |
+          BRANCH_NAME="version-bump-${{ steps.new-version.outputs.version }}"
+          git checkout -b "$BRANCH_NAME"
+          git add package.json glama.json server.json plugin/.claude-plugin/plugin.json plugin/.mcp.json
+          git commit -m "Bump version to ${{ steps.new-version.outputs.version }}"
+          git push -u origin "$BRANCH_NAME"
+          echo "branch_name=$BRANCH_NAME" >> "$GITHUB_OUTPUT"
+        id: create-branch
+
+      - name: Create pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUMP_TYPE: ${{ github.event.inputs.bump_type }}
+        run: |
+          PR_BODY="## Version Bump: ${{ steps.current-version.outputs.version }} → ${{ steps.new-version.outputs.version }}
+
+          **Bump Type**: $BUMP_TYPE"
+
+          PR_URL=$(gh pr create \
+            --title "Bump version to ${{ steps.new-version.outputs.version }}" \
+            --body "$PR_BODY" \
+            --base main \
+            --head "${{ steps.create-branch.outputs.branch_name }}")
+
+          echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
+          echo "✓ Created pull request: $PR_URL"
+        id: create-pr
+
+      - name: Create summary
+        env:
+          BUMP_TYPE: ${{ github.event.inputs.bump_type }}
+        run: |
+          {
+            echo "## Version Bump Pull Request Created"
+            echo ""
+            echo "- **Bump Type**: $BUMP_TYPE"
+            echo "- **Previous Version**: ${{ steps.current-version.outputs.version }}"
+            echo "- **New Version**: ${{ steps.new-version.outputs.version }}"
+            echo "- **Pull Request**: ${{ steps.create-pr.outputs.pr_url }}"
+          } >> "$GITHUB_STEP_SUMMARY"

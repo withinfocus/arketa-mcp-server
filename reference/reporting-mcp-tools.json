@@ -1,0 +1,471 @@
+{
+  "source": "https://reporting-mcp.arketa.com/mcp",
+  "captured_at": "2026-12-14",
+  "captured_via": "tools/list through a signed-in Claude Code MCP connection, plus list_reports and describe_report (definitions only, no studio data)",
+  "notes": [
+    "Every hosted tool also requires `context` (15-25 word analytics string) and accepts `conversation_id`; both are Arketa telemetry and are not mirrored.",
+    "Dates: YYYY-MM-DD values are studio-local days; endDate is inclusive. Money is in the currency's main unit (dollars).",
+    "`mirrored` says whether arketa-mcp-server implements the tool on the public Partner API (`full`, `partial`, or `no`)."
+  ],
+  "tools": [
+    {
+      "name": "studio_brief",
+      "mirrored": "partial",
+      "params": {},
+      "summary": "Weekly brief of what needs attention, ranked by estimated dollars; counts only, never names."
+    },
+    {
+      "name": "clients_at_risk",
+      "mirrored": "partial",
+      "params": {
+        "reasons": "array<enum past_due|past_due_lost|cancel_pending|contract_ending|churn_risk|lapsed_regular|pack_expiring_unused|intro_expiring|intro_stalled|intro_cold>",
+        "limit": "integer 1-25"
+      },
+      "summary": "Up to 25 people at risk with reason codes, last visit, membership, canEmail/canText."
+    },
+    {
+      "name": "studio_kpis",
+      "mirrored": "partial",
+      "params": {
+        "period": "enum last_7_days|last_30_days|this_month|last_month|this_year",
+        "startDate": "YYYY-MM-DD",
+        "endDate": "YYYY-MM-DD",
+        "compareTo": "enum previousPeriod|sameLastYear|none"
+      },
+      "summary": "Scorecard: gross/net revenue, bookings, attendance, leads, new clients, new subscriptions, intro conversion, MRR, with deltas."
+    },
+    {
+      "name": "sales_summary",
+      "mirrored": "partial",
+      "params": {
+        "period": "enum (as studio_kpis)",
+        "startDate": "YYYY-MM-DD",
+        "endDate": "YYYY-MM-DD",
+        "compareTo": "enum (as studio_kpis)",
+        "breakdowns": "array<enum category|pricingOption|source|refunds|tips>"
+      },
+      "summary": "Sales by category, pricing option and source, refunds and tips, against a comparison period."
+    },
+    {
+      "name": "client_overview",
+      "mirrored": "partial",
+      "params": {
+        "clientId*": "string"
+      },
+      "summary": "Everything about one client: profile, reachability, memberships, credits, visits, invoices, spend."
+    },
+    {
+      "name": "schedule_attention",
+      "mirrored": "partial",
+      "params": {
+        "days": "integer 1-14",
+        "minFillPercent": "number 0-100",
+        "locationId": "string"
+      },
+      "summary": "Under-filled classes, waitlists, classes with no teacher, open sub requests in the next few days."
+    },
+    {
+      "name": "get_studio_context",
+      "mirrored": "partial",
+      "params": {},
+      "summary": "Identity, locations, instructors, service categories, client tags."
+    },
+    {
+      "name": "get_schedule",
+      "mirrored": "full",
+      "params": {
+        "startDate*": "string",
+        "endDate*": "string (max 35 days)",
+        "includeCanceled": "boolean",
+        "instructorId": "string",
+        "instructorIds": "array<string>",
+        "locationId": "string",
+        "locationIds": "array<string>",
+        "roomIds": "array<string>",
+        "limit": "integer 1-500"
+      },
+      "summary": "Live class calendar with capacity, booked and spots remaining."
+    },
+    {
+      "name": "get_class",
+      "mirrored": "partial",
+      "params": {
+        "classId*": "string"
+      },
+      "summary": "One class: time, instructor, location, capacity, spots, waitlist, description, pricing option names."
+    },
+    {
+      "name": "get_class_roster",
+      "mirrored": "partial",
+      "params": {
+        "classId*": "string",
+        "status": "enum checkedIn|booked|waitlisted|canceled"
+      },
+      "summary": "Who is in one class, with per-status counts."
+    },
+    {
+      "name": "list_services",
+      "mirrored": "partial",
+      "params": {
+        "category": "string",
+        "experienceType": "string",
+        "includeHidden": "boolean"
+      },
+      "summary": "Configured services with duration, price, capacity, category."
+    },
+    {
+      "name": "list_offerings",
+      "mirrored": "partial",
+      "params": {
+        "type": "enum pack|subscription|bundle|challenge",
+        "includeInactive": "boolean"
+      },
+      "summary": "Pricing catalog: packs, memberships, bundles, challenges."
+    },
+    {
+      "name": "list_forms",
+      "mirrored": "full",
+      "params": {
+        "includeDeleted": "boolean"
+      },
+      "summary": "Blank form catalog with question schema."
+    },
+    {
+      "name": "list_form_responses",
+      "mirrored": "full",
+      "params": {
+        "formId": "string",
+        "limit": "integer 1-500"
+      },
+      "summary": "Form submissions, newest first."
+    },
+    {
+      "name": "get_client_forms",
+      "mirrored": "full",
+      "params": {
+        "clientId*": "string"
+      },
+      "summary": "One client's form submissions."
+    },
+    {
+      "name": "search_clients",
+      "mirrored": "full",
+      "params": {
+        "email": "string",
+        "query": "string",
+        "limit": "integer 1-100"
+      },
+      "summary": "Exact email lookup or fuzzy search across name/email/phone."
+    },
+    {
+      "name": "get_client",
+      "mirrored": "full",
+      "params": {
+        "clientId*": "string"
+      },
+      "summary": "One client's profile with tags as {id, name}."
+    },
+    {
+      "name": "get_clients",
+      "mirrored": "full",
+      "params": {
+        "clientIds*": "array<string> 1-100"
+      },
+      "summary": "Compact profiles for up to 100 clients."
+    },
+    {
+      "name": "get_client_purchases",
+      "mirrored": "partial",
+      "params": {
+        "clientId*": "string",
+        "activeOnly": "boolean",
+        "includeFamily": "boolean",
+        "limit": "integer 1-500"
+      },
+      "summary": "One client's packs and memberships with status and credits."
+    },
+    {
+      "name": "get_client_reservations",
+      "mirrored": "full",
+      "params": {
+        "clientId*": "string",
+        "startDate": "string",
+        "endDate": "string",
+        "limit": "integer 1-500"
+      },
+      "summary": "One client's booking history with class, instructor, location, attendance."
+    },
+    {
+      "name": "find_clients_by_tag_or_segment",
+      "mirrored": "partial",
+      "params": {
+        "tag": "string",
+        "segment": "string",
+        "limit": "integer 1-100"
+      },
+      "summary": "Clients with a tag or in a segment, with the total."
+    },
+    {
+      "name": "find_payment",
+      "mirrored": "partial",
+      "params": {
+        "invoiceId": "string",
+        "orderId": "string",
+        "orderNumber": "integer",
+        "paymentId": "string"
+      },
+      "summary": "Look up one payment by an identifier."
+    },
+    {
+      "name": "list_reports",
+      "mirrored": "full",
+      "params": {},
+      "summary": "Report catalog grouped by domain."
+    },
+    {
+      "name": "describe_report",
+      "mirrored": "full",
+      "params": {
+        "report*": "string"
+      },
+      "summary": "Filters, date field, aggregate and segment fields of one report."
+    },
+    {
+      "name": "run_report",
+      "mirrored": "partial",
+      "params": {
+        "report*": "string",
+        "startDate": "string (inclusive)",
+        "endDate": "string (inclusive)",
+        "dateField": "string",
+        "filters": "array<{field, operator = > < >= <= in, value}>",
+        "fields": "array<string>",
+        "limit": "integer 1-2000",
+        "parameters": "array<{name, value}>"
+      },
+      "summary": "Aggregates over the full result plus a sample of rows."
+    },
+    {
+      "name": "get_family_accounts",
+      "mirrored": "no",
+      "params": {
+        "clientId*": "string"
+      },
+      "summary": "Family-account links. Not in the Partner API."
+    },
+    {
+      "name": "get_client_credit_history",
+      "mirrored": "no",
+      "params": {
+        "clientId*": "string",
+        "purchaseId*": "string",
+        "limit": "integer 1-200"
+      },
+      "summary": "Credit ledger of one purchase. Not in the Partner API."
+    },
+    {
+      "name": "request_capability",
+      "mirrored": "no",
+      "params": {
+        "goal": "string",
+        "reason*": "enum",
+        "recurring": "boolean",
+        "toolsTried": "array<string>",
+        "wouldHaveHelped": "string"
+      },
+      "summary": "Product feedback sent to Arketa. Not applicable to a self-hosted server."
+    }
+  ],
+  "reports": [
+    {
+      "id": "salesAll",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesSuccessful",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesRefunds",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesByCategory",
+      "domain": "Sales & Payments",
+      "mirrored": "full"
+    },
+    {
+      "id": "salesByClass",
+      "domain": "Sales & Payments",
+      "mirrored": "no"
+    },
+    {
+      "id": "salesBySource",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesTips",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesFailedInvoicePayments",
+      "domain": "Sales & Payments",
+      "mirrored": "partial"
+    },
+    {
+      "id": "projections",
+      "domain": "Sales & Payments",
+      "mirrored": "no"
+    },
+    {
+      "id": "reservationsAll",
+      "domain": "Reservations & Attendance",
+      "mirrored": "partial"
+    },
+    {
+      "id": "reservationsAttendance",
+      "domain": "Reservations & Attendance",
+      "mirrored": "partial"
+    },
+    {
+      "id": "classAttendance",
+      "domain": "Reservations & Attendance",
+      "mirrored": "partial"
+    },
+    {
+      "id": "classCheckIns",
+      "domain": "Reservations & Attendance",
+      "mirrored": "no"
+    },
+    {
+      "id": "attendanceAnalysis",
+      "domain": "Reservations & Attendance",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsAll",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsActive",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsCancelled",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsPastDue",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsToCancel",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "full"
+    },
+    {
+      "id": "subscriptionsPaused",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsRenewals",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "partial"
+    },
+    {
+      "id": "subscriptionsPayments",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "no"
+    },
+    {
+      "id": "subscriptionMrrByMonth",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "no"
+    },
+    {
+      "id": "subscriptionMrrByOfferingByMonth",
+      "domain": "Memberships & Subscriptions",
+      "mirrored": "no"
+    },
+    {
+      "id": "introOffersAll",
+      "domain": "Intro Offers",
+      "mirrored": "partial"
+    },
+    {
+      "id": "introOfferConversion",
+      "domain": "Intro Offers",
+      "mirrored": "partial"
+    },
+    {
+      "id": "clientsFirstVisit",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "clientsLastVisit",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "clientVisitAverages",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "retention",
+      "domain": "Clients & Retention",
+      "mirrored": "no"
+    },
+    {
+      "id": "clientRetentionByVisit",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "clientSources",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "clientLifecycleStages",
+      "domain": "Clients & Retention",
+      "mirrored": "partial"
+    },
+    {
+      "id": "salesByPricingOption",
+      "domain": "Pricing, Packages & Credits",
+      "mirrored": "partial"
+    },
+    {
+      "id": "expiredPackages",
+      "domain": "Pricing, Packages & Credits",
+      "mirrored": "partial"
+    },
+    {
+      "id": "creditBalances",
+      "domain": "Pricing, Packages & Credits",
+      "mirrored": "no"
+    },
+    {
+      "id": "salesGiftCardsPromos",
+      "domain": "Gift Cards",
+      "mirrored": "no"
+    },
+    {
+      "id": "redemptionsGiftCards",
+      "domain": "Gift Cards",
+      "mirrored": "no"
+    }
+  ]
+}

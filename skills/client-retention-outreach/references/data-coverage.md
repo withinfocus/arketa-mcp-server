@@ -1,0 +1,35 @@
+# What the data can and can't tell you
+
+This server reads one studio's data through Arketa's public Partner API. That API leaves out some things Arketa's own dashboard shows. Don't estimate, infer or fill in any of the gaps below. Say the number isn't available and point the owner to the Arketa dashboard.
+
+## Not available
+
+| Gap                                     | What to say or use instead                                                                                                                                             |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Processing fees, net revenue after fees | Report gross revenue and revenue after refunds (`studio_kpis` gives both). Never subtract a guessed fee rate.                                                          |
+| MRR and MRR history                     | `studio_kpis` gives recurring revenue at list price per billing period. Call it "recurring revenue at list price", not MRR: billing cadence isn't known.               |
+| Billing cadence of an offering          | Unknown. Don't assume monthly, weekly or annual billing.                                                                                                               |
+| Scheduled cancellations                 | The API leaves cancel dates empty on most active memberships, so a member who asked to cancel usually doesn't show until the membership ends. Say the list is partial. |
+| Pause details on active memberships     | Pause dates lag Arketa and can be wrong. `subscriptionsPaused` is a hint; tell the owner to confirm in the dashboard before acting.                                    |
+| Contract end dates                      | Not in the API. On an active membership the end date is only the current billing period's end.                                                                         |
+| Sales per class, revenue projections    | Payments aren't linked to classes or billing schedules. Use attendance reports for class performance.                                                                  |
+| Gift cards, account credit balances     | Not in the API.                                                                                                                                                        |
+| Substitute (sub) requests               | Not in the API. `schedule_attention` lists classes with no teacher, which is the closest signal.                                                                       |
+| Open invoices, decline codes            | Not in the API. Failed payments come from `salesFailedInvoicePayments`, dated by when the payment was created.                                                         |
+| Refund dates and reasons                | Refunds are dated by the original payment.                                                                                                                             |
+| Segments, churn-risk scores             | Arketa's segments and studio retention rules aren't exposed. Use client tags (`find_clients_by_tag_or_segment`) and the rules `clients_at_risk` returns.               |
+
+## Heuristics to name when they matter
+
+- **Intro offers are recognized by name** (intro, first-timer, new student, trial, "21 Days for $49"). An intro offer with an unusual name is missed; a regular pack with "trial" in its name is counted. Say so when an intro figure drives a decision.
+- **Prices are list prices.** Membership and pack prices are the public list price, not what the client actually paid after discounts.
+- **Visits follow Arketa's rule.** At a studio that checks clients in, a visit is a check-in. At one that doesn't, a past booking that wasn't canceled counts too.
+- **Tips** are payments whose category or name mentions a tip. Tips added on top of another purchase aren't split out, so tip totals can run low.
+
+## Rules for every answer
+
+- **Never add up `studio_brief` dollar figures.** Its findings overlap (one member can be past due and lapsed). Quote each finding on its own.
+- Quote `coverageNotes` from a result when they change how the owner should read a number.
+- When a result says `truncated: true`, say the figure is partial and suggest a shorter date range.
+- Dates are studio-local days, and end dates are inclusive. Money is in the currency's main unit (dollars, not cents).
+- If a report comes back `available: false`, give its reason and its suggested alternative. Don't approximate it.

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.withinfocus/arketa",
+  "title": "Arketa Studio Reporting",
+  "description": "Self-hosted reporting MCP server for an Arketa fitness studio",
+  "websiteUrl": "https://github.com/withinfocus/arketa-mcp-server",
+  "repository": {
+    "url": "https://github.com/withinfocus/arketa-mcp-server",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@withinfocus/arketa-mcp-server",
+      "version": "1.0.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "description": "Arketa Partner API key",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": true,
+          "name": "ARKETA_API_KEY"
+        },
+        {
+          "description": "Arketa studio Partner ID",
+          "isRequired": true,
+          "format": "string",
+          "isSecret": false,
+          "name": "ARKETA_PARTNER_ID"
+        },
+        {
+          "description": "Set to on to register the write tools (off by default)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false,
+          "name": "ARKETA_MCP_WRITES"
+        }
+      ]
+    }
+  ]
+}

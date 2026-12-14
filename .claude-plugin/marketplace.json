@@ -1,0 +1,19 @@
+{
+  "name": "arketa",
+  "description": "Arketa plugin for fitness studio reporting",
+  "owner": {
+    "name": "Matt Bishop",
+    "url": "https://github.com/withinfocus"
+  },
+  "plugins": [
+    {
+      "name": "arketa",
+      "source": {
+        "source": "git-subdir",
+        "url": "withinfocus/arketa-mcp-server",
+        "path": "plugin",
+        "ref": "latest"
+      }
+    }
+  ]
+}

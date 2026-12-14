@@ -1,0 +1,96 @@
+version: 2
+updates:
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "02:00"
+      timezone: "America/New_York"
+    # Hold a new release for a day before opening a PR.
+    cooldown:
+      default-days: 1
+    open-pull-requests-limit: 5
+    ignore:
+      # Only allow Node 26.x (LTS), block all other versions
+      - dependency-name: "node"
+        versions: ["<26", ">=27"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "02:00"
+      timezone: "America/New_York"
+    # Hold a new release for a day before opening a PR.
+    cooldown:
+      default-days: 1
+    open-pull-requests-limit: 5
+    groups:
+      # Majors are grouped too, so one PR carries every action bump. Actions
+      # are pinned to commit hashes, and Dependabot moves the hash and the
+      # version comment together. CI validates the bump on the PR.
+      actions:
+        patterns: ["*"]
+
+  # The "npm" ecosystem covers pnpm projects and updates pnpm-lock.yaml.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "wednesday"
+      time: "02:00"
+      timezone: "America/New_York"
+    # Hold a new release for a day before opening a PR.
+    cooldown:
+      default-days: 1
+    open-pull-requests-limit: 10
+    ignore:
+      # Ignore all @types/node versions except 26.x
+      - dependency-name: "@types/node"
+        versions: ["<26", ">=27"]
+    # A dependency joins the first group it matches, so the toolchain groups
+    # have to stay above the two catch-all groups at the bottom. Toolchain
+    # groups take majors as well: packages in one of these families have to
+    # move together or the build breaks halfway through the upgrade.
+    groups:
+      mcp:
+        patterns:
+          - "@modelcontextprotocol/*"
+      eslint:
+        patterns:
+          - "eslint"
+          - "eslint-*"
+          - "@eslint/*"
+          - "@stylistic/*"
+          - "typescript-eslint"
+          # Only consumed by eslint.config.js.
+          - "globals"
+      jest:
+        patterns:
+          - "jest"
+          - "jest-*"
+          - "@jest/*"
+          - "@types/jest"
+          - "ts-jest"
+      playwright:
+        patterns:
+          - "playwright"
+          - "@playwright/*"
+      typescript:
+        patterns:
+          - "typescript"
+          - "@types/node"
+      # Everything left over, one PR per dependency type. Majors are excluded
+      # so an unrelated breaking change never blocks a batch of routine bumps.
+      # Prettier lands here rather than in the eslint group: nothing pins the
+      # two together, so there is no lockstep to preserve.
+      development-dependencies:
+        dependency-type: "development"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+      production-dependencies:
+        dependency-type: "production"
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
