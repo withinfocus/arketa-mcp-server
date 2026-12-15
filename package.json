@@ -6,7 +6,7 @@
   "description": "Self-hosted MCP server for the Arketa Partner API",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/withinfocus/arketa-mcp-server.git"
+    "url": "https://github.com/withinfocus/arketa-mcp-server"
   },
   "author": "Matt Bishop <matt@withinfocus.com>",
   "license": "MIT",
