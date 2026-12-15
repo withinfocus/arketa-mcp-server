@@ -37,10 +37,7 @@ function requireEnv(name: string, purpose: string): string {
  * tests (and long-running hosts) can change it without a restart.
  */
 export function getApiKey(): string {
-  return requireEnv(
-    'ARKETA_API_KEY',
-    'your Arketa Partner API key (Settings → Integrations → Arketa Partner API)',
-  );
+  return requireEnv('ARKETA_API_KEY', "your studio's Arketa Partner API key");
 }
 
 /** The studio's Partner ID, the first path segment of every endpoint. */
