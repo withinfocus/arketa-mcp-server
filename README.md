@@ -1,8 +1,44 @@
 # Arketa MCP Server
 
-An MCP server for a fitness studio's [Arketa](https://www.arketa.com) data. You run it yourself, and it reads everything through Arketa's public Partner API with your studio's own API key. It mirrors the tools of Arketa's hosted Reporting MCP (same names, same inputs, and where the data allows, the same numbers) without needing Arketa's AI plan.
+A Model Context Protocol (MCP) server that provides access to a fitness studio's [Arketa](https://www.arketa.com) data through Arketa's public Partner API. Enables AI assistants and other MCP clients to answer studio questions about sales, attendance, memberships, clients and the schedule, using your studio's own API key. It mirrors the tools of Arketa's hosted Reporting MCP, so you don't need Arketa's AI plan.
 
 It's a community project. Arketa doesn't build or support it.
+
+## Features
+
+- **Answer Tools**: One-call answers for the weekly brief, clients at risk, the KPI scorecard, the sales summary, one client's overview and schedule attention
+- **Hosted Parity**: 25 tools with the same names and inputs as Arketa's hosted Reporting MCP, and the same numbers where the Partner API has the data
+- **History Reports**: 29 reports on sales, reservations, attendance, memberships, clients and intro offers, run with `run_report`
+- **Live Schedule**: Classes with capacity and spots left, rosters, services and the pricing catalog
+- **Optional Writes**: 18 write tools for scheduling classes, editing clients, booking, canceling and checking in, off unless you turn them on
+- **Type Safety**: All responses validated with Zod schemas
+- **Studio Skills**: Four skills for a weekly review, client outreach, month-end sales and filling the schedule
+
+## For studio owners
+
+The server ships four skills that tell Claude how to turn Arketa data into the work an owner or manager does each week. You don't need to know any tool names. Ask in your own words and the client loads the matching skill.
+
+| Skill                       | Use it                 | What you get                                                                                                                               |
+| --------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `weekly-studio-review`      | Monday morning         | What needs attention this week, last week against the week before, and the classes in the next few days that need help                     |
+| `client-retention-outreach` | Any time               | The clients you're at risk of losing (past due, lapsed regulars, packs expiring unused, quiet intro offers) and a drafted message for each |
+| `month-end-sales-review`    | At month end           | Revenue against last month and last year, what sold, refunds and failed payments, memberships gained and lost, intro offer conversion      |
+| `fill-the-schedule`         | Before the coming week | Under-filled, waitlisted and uncovered classes, how those slots filled in the past, and a plan with who to invite                          |
+
+Example prompts:
+
+- "Give me my Monday review."
+- "What should I focus on this week?"
+- "Who hasn't been in for a while? Draft some check-in messages."
+- "Which intro offer clients haven't come back?"
+- "How did we do in November compared to last year?"
+- "How much did we refund last month?"
+- "Which classes this week are under half full?"
+- "Should I move the Wednesday 6am class?"
+
+The skills draft messages for you to send from Arketa; they never send anything. They say what the Partner API can't show, such as processing fees, scheduled cancellations and pauses, instead of guessing.
+
+Skills are served through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview). Clients that support it include Claude, Claude Code 2.1.331 and later, and VS Code Copilot. Other MCP clients still get every tool, plus short guidance in the server's instructions. Set `ARKETA_MCP_SKILLS=off` to serve the tools without the skills.
 
 ## Differences from Arketa's Reporting MCP
 
@@ -35,73 +71,79 @@ Most results match the hosted server exactly: revenue, payments, refunds, bookin
 
 The first call that needs history (`studio_kpis`, for example) loads it from the Partner API and can take 20 to 40 seconds. Results are cached, so later calls are fast.
 
-## Features
-
-- 25 tools that mirror the hosted Reporting MCP. The answer tools cover the weekly brief, clients at risk, the KPI scorecard, the sales summary, one client's overview and schedule attention. There's also the live schedule, rosters, client lookups, and a catalog of history reports run with `run_report`.
-- 8 more read tools from the Partner API: rooms, booking links, appointment availability, waivers and single reservations.
-- 18 write tools, off by default and registered only with `ARKETA_MCP_WRITES=on`. They schedule classes, edit clients, book, cancel and check in.
-- Four skills, served over MCP and shipped in the Claude plugin:
-  - `weekly-studio-review`
-  - `client-retention-outreach`
-  - `month-end-sales-review`
-  - `fill-the-schedule`
-
-The full list with parameters is in [docs/TOOLS.md](docs/TOOLS.md).
-
 ## Installation
-
-You need your studio's Partner API key and Partner ID from Arketa. If you can't find them in your account, Arketa support can issue them.
 
 ### Claude plugin
 
-In Claude Code:
+In Claude Code, install the plugin from this repository. It adds the server and the four skills, and asks for your API key and Partner ID:
 
 ```text
 /plugin install arketa --marketplace withinfocus/arketa-mcp-server
 ```
 
-Claude asks for the API key and Partner ID and keeps the key in your system's credential store. The plugin is read-only. See [plugin/README.md](plugin/README.md).
+The plugin runs the server on your computer, so it works in Claude Code and in Cowork sessions on your computer. It needs Node.js 26 or later. Claude keeps the key in your system's credential store, and the plugin is read-only. See [plugin/README.md](plugin/README.md).
 
 ### npm
 
 ```bash
-npx -y @withinfocus/arketa-mcp-server
+npm install -g @withinfocus/arketa-mcp-server
 ```
 
 ### Docker
 
+Pull the image from GitHub Container Registry:
+
 ```bash
+docker pull ghcr.io/withinfocus/arketa-mcp-server:latest
+```
+
+Or build locally:
+
+```bash
+git clone https://github.com/withinfocus/arketa-mcp-server.git
+cd arketa-mcp-server
 docker build -t arketa-mcp-server .
-docker run -i --rm -e ARKETA_API_KEY -e ARKETA_PARTNER_ID arketa-mcp-server
 ```
 
 ## Configuration
 
-| Variable                       | Required | Purpose                                                                       |
-| ------------------------------ | -------- | ----------------------------------------------------------------------------- |
-| `ARKETA_API_KEY`               | yes      | Partner API key                                                               |
-| `ARKETA_PARTNER_ID`            | yes      | Your studio's Partner ID                                                      |
-| `ARKETA_MCP_WRITES`            | no       | `on` registers the write tools (default off)                                  |
-| `ARKETA_MCP_SKILLS`            | no       | `off` stops serving skills (the plugin sets this)                             |
-| `ARKETA_STUDIO_NAME`           | no       | Studio name when the Partner API returns none                                 |
-| `ARKETA_TIMEZONE`              | no       | IANA timezone overriding the studio's own                                     |
-| `ARKETA_HISTORY_START`         | no       | Where studio history starts (YYYY-MM-DD), for lifetime reports                |
-| `ARKETA_COUNTS_CHECK_INS`      | no       | `true` or `false`: whether the studio checks clients in (detected when unset) |
-| `ARKETA_BOOKING_LOOKBACK_DAYS` | no       | How far before a class to look for its booking (default 90)                   |
-| `ARKETA_MAX_ROSTER_CLASSES`    | no       | Most class rosters one report reads (default 800)                             |
-| `ARKETA_API_BASE_URL`          | no       | Partner API base URL, for tests and proxies                                   |
+1. Get your studio's Partner API key and Partner ID from Arketa. If you can't find them in your account, Arketa support can issue them.
+
+2. Set them as environment variables:
+
+```bash
+export ARKETA_API_KEY=your_api_key_here
+export ARKETA_PARTNER_ID=your_partner_id_here
+```
+
+Or create a `.env` file:
+
+```bash
+ARKETA_API_KEY=your_api_key_here
+ARKETA_PARTNER_ID=your_partner_id_here
+```
+
+3. Optional settings:
+
+| Variable                       | Purpose                                                                       |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| `ARKETA_MCP_WRITES`            | `on` registers the write tools (default off)                                  |
+| `ARKETA_MCP_SKILLS`            | `off` stops serving skills (the plugin sets this)                             |
+| `ARKETA_STUDIO_NAME`           | Studio name when the Partner API returns none                                 |
+| `ARKETA_TIMEZONE`              | IANA timezone overriding the studio's own                                     |
+| `ARKETA_HISTORY_START`         | Where studio history starts (YYYY-MM-DD), for lifetime reports                |
+| `ARKETA_COUNTS_CHECK_INS`      | `true` or `false`: whether the studio checks clients in (detected when unset) |
+| `ARKETA_BOOKING_LOOKBACK_DAYS` | How far before a class to look for its booking (default 90)                   |
+| `ARKETA_MAX_ROSTER_CLASSES`    | Most class rosters one report reads (default 800)                             |
+| `ARKETA_API_BASE_URL`          | Partner API base URL, for tests and proxies                                   |
 
 [.env.example](.env.example) explains each one.
 
 ## Usage
 
-### Claude Code
+### With npm
 
-```bash
-claude mcp add arketa -e ARKETA_API_KEY=... -e ARKETA_PARTNER_ID=... -- npx -y @withinfocus/arketa-mcp-server
-```
-
-### Claude Desktop and other MCP clients
+Add to your MCP client configuration (e.g., Claude Desktop):
 
 ```json
 {
@@ -110,33 +152,139 @@ claude mcp add arketa -e ARKETA_API_KEY=... -e ARKETA_PARTNER_ID=... -- npx -y @
       "command": "npx",
       "args": ["-y", "@withinfocus/arketa-mcp-server"],
       "env": {
-        "ARKETA_API_KEY": "your_key",
-        "ARKETA_PARTNER_ID": "your_partner_id"
+        "ARKETA_API_KEY": "your_api_key_here",
+        "ARKETA_PARTNER_ID": "your_partner_id_here"
       }
     }
   }
 }
 ```
 
-Then ask in your own words, for example "How did last month go?", "Who's at risk of not renewing?" or "Which classes this week are under half full?"
+### With Docker
 
-## Checking parity with the hosted server
+Add to your MCP client configuration:
 
-`parity/` compares this server with Arketa's hosted Reporting MCP for your studio. It covers the tool list, every report in either catalog, and the answer tools, with each difference labelled known or new. It needs a sign-in with the AI plan, runs only by hand, and isn't part of the package. See [parity/README.md](parity/README.md).
-
-## Development
-
-See [CLAUDE.md](CLAUDE.md) for the architecture, and how to add tools, reports and skills. In short:
-
-```bash
-pnpm install
-pnpm run build
-pnpm run lint
-pnpm test                   # unit tests
-pnpm run test:integration   # MCP over stdio against a mock Partner API
-pnpm run docs:tools         # regenerate docs/TOOLS.md
+```json
+{
+  "mcpServers": {
+    "arketa": {
+      "command": "docker",
+      "args": [
+        "run",
+        "--rm",
+        "-i",
+        "--init",
+        "-e",
+        "ARKETA_API_KEY=your_api_key_here",
+        "-e",
+        "ARKETA_PARTNER_ID=your_partner_id_here",
+        "ghcr.io/withinfocus/arketa-mcp-server:latest"
+      ]
+    }
+  }
+}
 ```
 
-## License
+Or run directly:
 
-MIT
+```bash
+docker run --rm -i --init \
+  -e ARKETA_API_KEY=your_api_key_here \
+  -e ARKETA_PARTNER_ID=your_partner_id_here \
+  ghcr.io/withinfocus/arketa-mcp-server:latest
+```
+
+## Available Tools
+
+### Answer Tools (6 tools)
+
+Answer a common owner question in one call, with the joins and math done.
+
+**Tools**: `studio_brief`, `clients_at_risk`, `studio_kpis`, `sales_summary`, `client_overview`, `schedule_attention`
+
+### Studio and Schedule (6 tools)
+
+The studio's locations and instructors, the live class calendar, rosters, services and the pricing catalog.
+
+**Tools**: `get_studio_context`, `get_schedule`, `get_class`, `get_class_roster`, `list_services`, `list_offerings`
+
+### Clients and Payments (7 tools)
+
+Client lookups, one client's bookings and purchases, segments, and single payments.
+
+**Key tools**: `search_clients`, `get_client`, `get_client_purchases`, `get_client_reservations`, `find_payment`
+
+### Forms (3 tools)
+
+Waivers, intake forms and questionnaires, and the responses to them.
+
+**Tools**: `list_forms`, `list_form_responses`, `get_client_forms`
+
+### Reports (3 tools)
+
+The catalog of 29 history reports, each report's filters and fields, and running one for a date range.
+
+**Tools**: `list_reports`, `describe_report`, `run_report`
+
+### Other Read Tools (8 tools)
+
+Partner API reads beyond the hosted server: rooms, booking links, appointment availability, class eligibility, waivers and single reservations.
+
+**Key tools**: `list_rooms`, `get_appointment_availability`, `check_class_eligibility`, `get_reservation`
+
+### Write Tools (18 tools)
+
+Registered only with `ARKETA_MCP_WRITES=on`. Schedule and rename classes, manage locations, rooms and instructors, create and edit clients and tags, book, cancel and check in.
+
+**Key tools**: `schedule_class`, `create_client`, `update_client`, `book_class`, `cancel_reservation`, `check_in_reservation`
+
+### Complete Documentation
+
+- **[All Tools](docs/TOOLS.md)** - Complete reference for all 51 tools and 29 reports with parameters
+
+## Quick Examples
+
+### Check on the studio
+
+```typescript
+// What needs attention this week
+studio_brief()
+
+// Last month against the same month last year
+studio_kpis(period: "last_month", compareTo: "sameLastYear")
+
+// Sales by category, pricing option and source
+sales_summary(period: "this_month")
+```
+
+### Find clients to reach out to
+
+```typescript
+// Past-due members and lapsed regulars
+clients_at_risk(reasons: ["past_due", "lapsed_regular"])
+
+// Everything about one client
+client_overview(clientId: "client_id")
+```
+
+### Look at the schedule
+
+```typescript
+// Classes in the next week that need help
+schedule_attention(days: 7)
+
+// The live calendar for a date range
+get_schedule(startDate: "2026-12-14", endDate: "2026-12-20")
+
+// A history report for a month
+run_report(report: "classAttendance", startDate: "2026-11-01", endDate: "2026-11-30")
+```
+
+## Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing guidelines, and how to add new tools and reports.
+
+## Related Links
+
+- [Arketa](https://www.arketa.com) - Studio management platform
+- [Model Context Protocol](https://modelcontextprotocol.io/) - MCP specification
