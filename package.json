@@ -2,7 +2,7 @@
   "type": "module",
   "name": "@withinfocus/arketa-mcp-server",
   "mcpName": "io.github.withinfocus/arketa",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Self-hosted MCP server for the Arketa Partner API",
   "repository": {
     "type": "git",
