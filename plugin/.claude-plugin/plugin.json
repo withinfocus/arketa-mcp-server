@@ -1,7 +1,7 @@
 {
   "name": "arketa",
   "displayName": "Arketa Studio Reporting",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Your Arketa studio's schedule, clients, sales and attendance through Arketa's Partner API, with skills for a weekly studio review, client retention outreach, a month-end sales review and filling the schedule.",
   "author": {
     "name": "Matt Bishop",
