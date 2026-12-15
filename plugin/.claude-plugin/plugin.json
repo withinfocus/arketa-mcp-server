@@ -16,14 +16,14 @@
     "arketa_api_key": {
       "type": "string",
       "title": "Arketa Partner API key",
-      "description": "Studio Partner API key from Arketa: Settings, Integrations, Arketa Partner API",
+      "description": "Your studio's Partner API key from Arketa",
       "sensitive": true,
       "required": true
     },
     "arketa_partner_id": {
       "type": "string",
       "title": "Arketa Partner ID",
-      "description": "Your studio's Partner ID, shown with the API key in Arketa's Partner API settings",
+      "description": "Your studio's Partner ID from Arketa, issued with the API key",
       "sensitive": false,
       "required": true
     }
