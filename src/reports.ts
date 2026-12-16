@@ -9,6 +9,7 @@ import {
   getAvailabilities,
   getStudioContext,
   historyStart,
+  allClients,
   paymentsBetween,
   toMajor,
   referralsBetween,
@@ -40,6 +41,7 @@ import {
   classFields,
   pricingOptionsByPurchase,
   isSubscriptionType,
+  sourceLabel,
   type HistoryVisit,
 } from './datasets.js';
 import {
@@ -2049,39 +2051,100 @@ const clientReports: ReportDefinition[] = [
     title: 'Client sources',
     domain: 'Clients & Retention',
     description:
-      'How clients signed up (online widget, app, ClassPass, guest booking, waiver, added by staff, ...).',
+      'Clients created in the range and how each signed up (online widget, app, ClassPass, guest booking, waiver, added by staff, ...), with their first payment and first membership.',
     whenToUse:
-      'Where new clients come from. A startDate/endDate range applies to client creation date.',
-    grain: 'One row per acquisition source.',
+      'Where new clients come from: read aggregates.bySegment.source for counts per source. A startDate/endDate range applies to client creation date.',
+    grain: 'One row per client, as in Arketa.',
     exampleQuestions: [
       'Where are my clients coming from?',
       'Which source brings the most clients?',
     ],
     synonyms: ['acquisition source', 'lead source', 'signup channel'],
     coverageNotes: [
-      "Source is the client record's created_source, an undocumented Partner API field; clients without one are grouped as null. First payment and first subscription dates are not included. For referral rewards, use referrals.",
+      "source is the label for the client record's created_source (an undocumented Partner API field, kept as created_source); clients without one have null. The Partner API has no referrer, so clients added by staff are 'Added by staff' where Arketa can show a traffic source. For referral rewards, use referrals.",
+      "first_payment_date is the client's first successful payment ($0 ones included) and first_subscription_date the start of their first membership, as in Arketa. location_id is the location of that first payment, since client records carry none. email is accepted as an alias of client_email.",
     ],
+    fieldAliases: { email: 'client_email' },
     dateField: 'client_creation_date',
     maxDays: 3660,
-    filters: [ts('client_creation_date'), str('source'), num('clients', true)],
-    aggregateFields: [{ name: 'clients', label: 'Clients' }],
-    segmentFields: [],
-    sources: ['GET /clients'],
+    filters: [
+      ts('client_creation_date'),
+      ts('first_payment_date'),
+      ts('first_subscription_date'),
+      str('client_id'),
+      str('source'),
+      str('created_source'),
+      str('location_id'),
+    ],
+    aggregateFields: [],
+    segmentFields: [{ name: 'source', label: 'Source' }],
+    sources: ['GET /clients', 'GET /payments', 'GET /purchases'],
     load: async ({ ctx }) => {
-      const set = await clientRows(ctx);
+      const now = new Date();
+      const [clients, payments, purchases] = await Promise.all([
+        allClients(),
+        historyStart().then((from) => paymentsBetween(from, now)),
+        purchaseRows(ctx, false),
+      ]);
+      const firstPayment = new Map<
+        string,
+        { at: string; location: string | null }
+      >();
+      for (const p of payments.records) {
+        const id = p.client?.id;
+        if (!id || !p.created_at || !isSuccessfulPayment(p.status)) continue;
+        const seen = firstPayment.get(id);
+        if (!seen || p.created_at < seen.at) {
+          firstPayment.set(id, {
+            at: p.created_at,
+            location: p.location_name ?? null,
+          });
+        }
+      }
+      const firstSubscription = new Map<string, string>();
+      for (const p of purchases.rows) {
+        const id = p['client_id'] as string | null;
+        const started = p['purchase_date'] as string | null;
+        if (!id || !started) continue;
+        if (!isSubscriptionType(p['offering_type'] as string | null)) continue;
+        const seen = firstSubscription.get(id);
+        if (!seen || started < seen) firstSubscription.set(id, started);
+      }
+      const locationIds = new Map(
+        [...ctx.locationNames].map(([id, name]) => [name, id]),
+      );
       return {
-        ...set,
-        rows: set.rows
-          .filter((r) => !r['removed'])
-          .map((r) => ({ ...r, client_creation_date: r['created_at'] })),
+        rows: clients.records
+          .filter((c) => !c.removed)
+          .map((c) => {
+            const payment = firstPayment.get(c.id);
+            return {
+              client_id: c.id,
+              client_name: clientName(c),
+              first_name: c.first_name ?? null,
+              last_name: c.last_name ?? null,
+              client_email: c.email ?? null,
+              phone_number: c.phone ?? c.phone_number ?? null,
+              source: sourceLabel(c.created_source),
+              created_source: c.created_source ?? null,
+              client_creation_date: c.created_at ?? null,
+              location_id: payment?.location
+                ? (locationIds.get(payment.location) ?? null)
+                : null,
+              first_payment_date: payment?.at ?? null,
+              first_subscription_date: firstSubscription.get(c.id) ?? null,
+              ...clientTagFields(c, ctx),
+            };
+          })
+          .sort((a, b) =>
+            String(a.client_creation_date).localeCompare(
+              String(b.client_creation_date),
+            ),
+          ),
+        truncated:
+          clients.truncated || payments.truncated || purchases.truncated,
+        notes: [],
       };
-    },
-    transform: (rows) => {
-      const total = rows.length || 1;
-      return groupRows(rows, ['source'], (group) => ({
-        clients: group.length,
-        percent_of_clients: roundMoney((group.length / total) * 100, 1),
-      })).sort((a, b) => (b['clients'] as number) - (a['clients'] as number));
     },
   },
   {

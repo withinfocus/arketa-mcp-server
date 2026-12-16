@@ -210,9 +210,9 @@ export const KNOWN_GAPS = [
         note: "Partner API purchases carry no location.",
     },
     {
-        case: "report:(clientSources|clientLifecycleStages)",
+        case: "report:clientLifecycleStages",
         metric: ".*",
-        note: "No referrer in the Partner API; lifecycle stage counts can lag hosted.",
+        note: "Lifecycle stage counts can lag hosted.",
     },
 ];
 
