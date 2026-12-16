@@ -10,6 +10,7 @@ import { clearCache, getStudioContext } from '../src/data.js';
 import {
   CLASS_SALE_CATEGORIES,
   bookingHistory,
+  bookingPricingOption,
   bookingLookbackDays,
   categoryLabel,
   classFields,
@@ -401,6 +402,43 @@ describe('Dataset helpers', () => {
       expect(maxRosterClasses()).toBe(800);
       expect(bookingLookbackDays()).toBe(90);
     });
+  });
+});
+
+describe('bookingPricingOption', () => {
+  const options = new Map([
+    ['pk_1', { offering_id: 'off_pack', name: '10 Class Pack' }],
+  ]);
+
+  it("should use the export's own offering first", () => {
+    expect(
+      bookingPricingOption(
+        {
+          offering_id: 'off_x',
+          package_name: 'Guest Pass',
+          purchase_id: 'pk_1',
+        },
+        options,
+      ),
+    ).toEqual({ offering_id: 'off_x', name: 'Guest Pass' });
+    expect(
+      bookingPricingOption(
+        { offering_id: 'off_x', purchase_id: 'pk_1' },
+        options,
+      ),
+    ).toEqual({ offering_id: 'off_x', name: '10 Class Pack' });
+  });
+
+  it('should fall back to the offering of the purchase drawn on', () => {
+    expect(bookingPricingOption({ purchase_id: 'pk_1' }, options)).toEqual({
+      offering_id: 'off_pack',
+      name: '10 Class Pack',
+    });
+    expect(
+      bookingPricingOption({ purchase_id: 'pk_missing' }, options),
+    ).toBeNull();
+    // Drop-ins and staff adds draw on nothing.
+    expect(bookingPricingOption({}, options)).toBeNull();
   });
 });
 

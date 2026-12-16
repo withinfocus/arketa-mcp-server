@@ -66,18 +66,25 @@ Most results match the hosted server exactly: revenue, payments, account credits
 - Instructors removed from the studio drop out of the instructor list. Reports take their names from past bookings, or show "Unknown instructor (id)" when there are none.
 - No referrer on clients, so clients added by staff show as "Added by staff" instead of a traffic source.
 - No revenue estimate per visit, so attendance reports have no estimated revenue columns.
+- No booking channel (website, dashboard, app) on bookings, so `reservationsAttendance` merges rows hosted splits by `booking_location`.
+- No location on purchases, so the membership reports have no `location_id`.
+- Payments carry an offering's current name, while purchases keep the name it had when sold. Pricing option names in the booking and first-visit reports come from purchases, so a renamed offering can show its old name.
+- No gym check-ins or on-demand views, no first-timer retention rule and no intro conversion eligibility flag, so those fields are missing from `clientVisitAverages`, `attendanceAnalysis` and `introOffersAll`.
 - A few drop-in purchases that Arketa's own reports show are missing from the Partner API.
 
 ### Deliberate differences
 
 - "Subscription update" payments count once; hosted counts them twice in sales by category and by pricing option.
-- Intro offers last their real length, e.g. 21 days. Hosted treats them as 7 days, which changes `intro_expiring` and `introOffersAll`'s booking count. `introOffersAll` has no `total_percent_converted`; `introOfferConversion` gives the rate.
+- Intro offers last their real length, e.g. 21 days. Hosted treats them as 7 days, which changes `intro_expiring` and `introOffersAll`'s booking count and `expires_at`. `introOffersAll` has no `total_percent_converted`; `introOfferConversion` gives `percent_converted` per offer.
 - `intro_stalled` can list a few more people, because hosted also uses an internal eligibility flag.
+- `lapsed_regular` can list a borderline regular that hosted leaves out. Hosted also weighs whether visits were usually in the same class slot, and that rule couldn't be reproduced.
+- `attendanceAnalysis` can count a few fewer classes and spots than hosted for a month, because the Partner API's class list returns fewer classes; visits and bookings match.
 - Intro offers are recognized by their name.
 - `studio_brief` lists every finding it supports, where hosted shows at most five.
 - Some row fields have different names. `run_report` accepts hosted's names in `fields`, filters and `dateField` where there's a match, and `describe_report` lists them as `fieldAliases`:
   - `clientsFirstVisit`: `name`, `email` and `creation_date`.
-  - The sales reports: `email`.
+  - `clientsLastVisit` and the sales reports: `email`.
+  - `introOfferConversion`: `intro_offer_purchase_date`.
   - The membership reports: `id`, `subscription_id`, `subscription_created_date` and `next_renewal_date`.
   - Other fields hosted has, such as client billing details, aren't in the Partner API.
 - In the booking reports `status` is hosted's label (`No Show`, `Late Canceled`); `status_code` is the short code. A filter value that isn't valid for the field fails with an error that names the other field.

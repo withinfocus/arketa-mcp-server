@@ -207,4 +207,37 @@ test.describe('Reports end to end', () => {
       { purchase_id: 'sub_regular', interval: '1 month' },
     ]);
   });
+
+  test('run_report should return the visit trend and intro fields hosted has', async ({
+    mcpClient,
+  }) => {
+    const lastVisit = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'clientsLastVisit',
+      filters: [{ field: 'client_id', operator: '=', value: 'cli_regular' }],
+      fields: [
+        'email',
+        'visits_last_30_days',
+        'monthly_avg_6mo',
+        'fall_off_rate_percent',
+        'last_visit_type',
+      ],
+    });
+    expect(lastVisit['rows']).toEqual([
+      {
+        email: 'avery@example.com',
+        visits_last_30_days: 5,
+        monthly_avg_6mo: 1.33,
+        fall_off_rate_percent: 2.76,
+        last_visit_type: 'subscription',
+      },
+    ]);
+    const conversion = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'introOfferConversion',
+    });
+    expect(conversion['aggregates']['totals']).toEqual({
+      total_sales: 186,
+      units_sold: 4,
+      converted: 1,
+    });
+  });
 });

@@ -623,29 +623,48 @@ describe('runReport over the mock Partner API', () => {
       expect(rowsOf(result)).toEqual([
         {
           source: 'App signup',
+          currency: 'USD',
           clients: 1,
           paying_clients: 1,
           total_transactions: 1,
           total_revenue: 150,
+          total_subscriptions_bought: 1,
+          subscription_revenue: 150,
+          total_packages_bought: 0,
+          package_revenue: 0,
         },
         {
           source: 'Website signup',
+          currency: 'USD',
           clients: 2,
           paying_clients: 2,
           total_transactions: 2,
           total_revenue: 98,
+          total_subscriptions_bought: 0,
+          subscription_revenue: 0,
+          total_packages_bought: 2,
+          package_revenue: 98,
         },
         {
           source: null,
+          currency: 'USD',
           clients: 1,
           paying_clients: 1,
           total_transactions: 1,
           total_revenue: 25,
+          total_subscriptions_bought: 0,
+          subscription_revenue: 0,
+          total_packages_bought: 0,
+          package_revenue: 0,
         },
       ]);
       expect(result.aggregates.totals).toEqual({
         total_revenue: 273,
         clients: 4,
+        total_subscriptions_bought: 1,
+        subscription_revenue: 150,
+        total_packages_bought: 2,
+        package_revenue: 98,
       });
     });
   });
@@ -766,6 +785,39 @@ describe('runReport over the mock Partner API', () => {
       });
     });
 
+    it("should group attendance by Arketa's booking, service and pricing option keys", async () => {
+      const intro = fixtures.packs.find((p) => p['id'] === 'pk_intro_exp')!;
+      intro['offering_id'] = 'off_intro';
+      const result = await runReport({
+        report: 'reservationsAttendance',
+        ...lastDays(6),
+      });
+      const rows = by(rowsOf(result), 'class_name');
+      expect(rows.get('Gentle Stretch')).toMatchObject({
+        booking_date: expect.stringMatching(/T00:00:00[+-]\d{2}:\d{2}$/),
+        checked_in_date: expect.stringMatching(/T00:00:00[+-]\d{2}:\d{2}$/),
+        location_id: 'loc_main',
+        service_id: 'svc_stretch',
+        service_type: 'Gentle Stretch',
+        status: 'Checked In',
+        guest_pass: false,
+        pricing_option_ids: ['off_intro'],
+        pricing_option_names: ['Intro Week Unlimited'],
+      });
+      expect(rows.get('Power Flow')).toMatchObject({
+        pricing_option_ids: [],
+        pricing_option_names: [],
+      });
+      const filtered = await runReport({
+        report: 'reservationsAttendance',
+        ...lastDays(6),
+        filters: [
+          { field: 'pricing_option_ids', operator: 'in', value: ['off_intro'] },
+        ],
+      });
+      expect(filtered.totalRows).toBe(1);
+    });
+
     it('should count check-ins, no-shows and open spots per class', async () => {
       const result = await runReport({
         report: 'classAttendance',
@@ -801,6 +853,40 @@ describe('runReport over the mock Partner API', () => {
         }),
       ]);
       expect(result.aggregates.totals['total_bookings']).toBe(3);
+    });
+
+    it('should report spots and utilization, counting classes nobody booked', async () => {
+      const result = await runReport({
+        report: 'attendanceAnalysis',
+        ...lastDays(6),
+      });
+      expect(rowsOf(result)[0]).toMatchObject({
+        currency: 'USD',
+        location_id: ['loc_main'],
+        location_name: ['Main Street Studio'],
+        total_available_spots: 30,
+        utilization_rate: 0.1,
+        attended_utilization_rate: 0.0667,
+      });
+      // A class with no bookings adds its capacity and counts as a class.
+      const base = fixtures.classes.find((c) => c['id'] === 'cls_past1')!;
+      fixtures.classes.push({ ...base, id: 'cls_empty' });
+      fixtures.availability['cls_empty'] = {
+        ...fixtures.availability['cls_past1'],
+        class_id: 'cls_empty',
+        capacity: 10,
+      };
+      clearCache();
+      const withEmpty = await runReport({
+        report: 'attendanceAnalysis',
+        ...lastDays(6),
+      });
+      expect(rowsOf(withEmpty)[0]).toMatchObject({
+        total_visits: 2,
+        total_classes: 3,
+        total_available_spots: 40,
+        utilization_rate: 0.075,
+      });
     });
 
     it('should pivot attendance by client with emails', async () => {
@@ -859,6 +945,9 @@ describe('runReport over the mock Partner API', () => {
       const result = await runReport({ report: 'subscriptionsActive' });
       expect(result.totalRows).toBe(4);
       expect(result.aggregates.totals['price']).toBe(600);
+      expect(
+        by(rowsOf(result), 'purchase_id').get('sub_regular')?.['phone_number'],
+      ).toEqual(expect.any(String));
     });
 
     it('should derive the billing interval from repeat charges', async () => {
@@ -1012,6 +1101,34 @@ describe('runReport over the mock Partner API', () => {
       expect(result.aggregates.totals['total_spend']).toBe(214);
     });
 
+    it("should name the pricing option behind each client's first visit", async () => {
+      const intro = fixtures.packs.find((p) => p['id'] === 'pk_intro_conv')!;
+      intro['offering_id'] = 'off_intro';
+      const result = await runReport({
+        report: 'clientsFirstVisit',
+        fields: [
+          'client_id',
+          'first_visit_offering_id',
+          'first_visit_offering_name',
+          'first_visit_pricing_option_ids',
+          'first_visit_pricing_option_names',
+        ],
+      });
+      const rows = by(rowsOf(result), 'client_id');
+      expect(rows.get('cli_converted')).toEqual({
+        client_id: 'cli_converted',
+        first_visit_offering_id: 'off_intro',
+        first_visit_offering_name: 'Intro Week Unlimited',
+        first_visit_pricing_option_ids: ['off_intro'],
+        first_visit_pricing_option_names: ['Intro Week Unlimited'],
+      });
+      // Purchases without an offering leave it empty.
+      expect(rows.get('cli_intro_stalled')).toMatchObject({
+        first_visit_offering_id: null,
+        first_visit_pricing_option_ids: [],
+      });
+    });
+
     it("should accept Arketa's field names as aliases", async () => {
       const result = await runReport({
         report: 'clientsFirstVisit',
@@ -1061,6 +1178,54 @@ describe('runReport over the mock Partner API', () => {
       expect(rowsOf(all)[0]!['client_id']).toBe('cli_regular');
     });
 
+    it('should compare the last 30 days with the 6 months before, as Arketa does', async () => {
+      const result = await runReport({
+        report: 'clientsLastVisit',
+        fields: [
+          'client_id',
+          'email',
+          'milestone',
+          'visits_last_30_days',
+          'monthly_avg_6mo',
+          'fall_off_rate_percent',
+          'last_visit_type',
+          'offering_id',
+        ],
+      });
+      const rows = by(rowsOf(result), 'client_id');
+      // The weekly regular: 8 visits in the 6 months before the last 30 days.
+      expect(rows.get('cli_regular')).toEqual({
+        client_id: 'cli_regular',
+        email: 'avery@example.com',
+        milestone: 13,
+        visits_last_30_days: 5,
+        monthly_avg_6mo: 1.33,
+        fall_off_rate_percent: 2.76,
+        last_visit_type: 'subscription',
+        offering_id: 'off_unlimited',
+      });
+      expect(rows.get('cli_lapsed')).toMatchObject({
+        monthly_avg_6mo: 2.67,
+        fall_off_rate_percent: -0.25,
+        offering_id: null,
+      });
+      // No visits in the 6 months before: no fall-off rate.
+      expect(rows.get('cli_intro_exp')).toMatchObject({
+        monthly_avg_6mo: 0,
+        fall_off_rate_percent: null,
+        last_visit_type: 'pack',
+      });
+      const fallingOff = await runReport({
+        report: 'clientsLastVisit',
+        filters: [{ field: 'fall_off_rate_percent', operator: '<', value: 0 }],
+      });
+      expect(
+        rowsOf(fallingOff)
+          .map((r) => r['client_id'])
+          .sort(),
+      ).toEqual(['cli_intro_cold', 'cli_lapsed']);
+    });
+
     it('should average visits per week', async () => {
       const result = await runReport({ report: 'clientVisitAverages' });
       const rows = rowsOf(result);
@@ -1071,6 +1236,15 @@ describe('runReport over the mock Partner API', () => {
       });
       const regular = by(rows, 'client_id').get('cli_regular')!;
       expect(regular['total_visits']).toBe(13);
+      expect(regular['min_start_time']).toMatch(/T00:00:00[+-]\d{2}:\d{2}$/);
+      expect(String(regular['max_start_time']).slice(0, 10)).toBe(
+        addDays(today(), -2),
+      );
+      expect(by(rows, 'client_id').get('cli_pack')).toMatchObject({
+        total_visits: 0,
+        min_start_time: null,
+        max_start_time: null,
+      });
       expect(regular['avg_visits_per_period']).toBeCloseTo(
         13 / Number(regular['periods_count']),
         2,
@@ -1188,12 +1362,58 @@ describe('runReport over the mock Partner API', () => {
       });
     });
 
-    it('should give the intro conversion rate per month', async () => {
+    it('should match intro charges for payment status and location', async () => {
+      const result = await runReport({
+        report: 'introOffersAll',
+        fields: [
+          'purchase_id',
+          'currency',
+          'created_at',
+          'activation_date',
+          'payment_status',
+          'location_id',
+        ],
+      });
+      const rows = by(rowsOf(result), 'purchase_id');
+      const exp = rows.get('pk_intro_exp')!;
+      expect(exp).toMatchObject({
+        currency: 'USD',
+        payment_status: 'succeeded',
+        location_id: 'loc_main',
+      });
+      expect(exp['activation_date']).toBe(exp['created_at']);
+      // No charge near the purchase: unknown, not invented.
+      expect(rows.get('pk_intro_stalled')).toMatchObject({
+        payment_status: null,
+        location_id: null,
+      });
+    });
+
+    it('should give intro conversion per offer', async () => {
       const result = await runReport({ report: 'introOfferConversion' });
       expect(result.aggregates.totals).toEqual({
-        intro_offers: 4,
+        total_sales: 186,
+        units_sold: 4,
         converted: 1,
       });
+      expect(
+        by(rowsOf(result), 'offering_name').get('Intro Week Unlimited'),
+      ).toEqual({
+        offering_id: null,
+        offering_name: 'Intro Week Unlimited',
+        currency: 'USD',
+        total_sales: 78,
+        units_sold: 2,
+        converted: 1,
+        percent_converted: 50,
+      });
+      const byDate = await runReport({
+        report: 'introOfferConversion',
+        dateField: 'intro_offer_purchase_date',
+        startDate: addDays(today(), -10),
+        endDate: today(),
+      });
+      expect(byDate.aggregates.totals['units_sold']).toBe(1);
     });
   });
 

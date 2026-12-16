@@ -5,6 +5,7 @@ import {
   comparisonRange,
   isValidTimeZone,
   isoLocal,
+  localDayStart,
   localDate,
   localDateTime,
   localHour,
@@ -91,6 +92,14 @@ describe('Time helpers', () => {
       expect(isoLocal(late, 'Asia/Kolkata')).toBe('2026-01-16T09:00:00+05:30');
       // The same instant either way.
       expect(new Date(isoLocal(late, NY)).getTime()).toBe(late.getTime());
+    });
+
+    it('should give the studio-local day at midnight with its offset', () => {
+      expect(localDayStart(late, NY)).toBe('2026-01-15T00:00:00-05:00');
+      expect(localDayStart(late, 'UTC')).toBe('2026-01-16T00:00:00+00:00');
+      expect(localDayStart(new Date('2026-07-01T13:00:00Z'), NY)).toBe(
+        '2026-07-01T00:00:00-04:00',
+      );
     });
 
     it('should validate timezone names', () => {
