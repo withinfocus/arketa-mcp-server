@@ -46,8 +46,9 @@ test.describe('Reports end to end', () => {
     expect(result['totalRows']).toBe(9);
     expect(result['aggregates']['totals']).toEqual({
       total_amount: 935,
-      total_refunded: 250,
-      net_sales: 685,
+      total_refunded: 200,
+      total_credited: 50,
+      net_sales: 735,
     });
     expect(result['range']).toMatchObject({
       dateField: 'creation_date',
@@ -143,5 +144,67 @@ test.describe('Reports end to end', () => {
     expect(badField.content[0]!.text).toContain(
       "'shoe_size' is not a filter of 'salesAll'",
     );
+
+    // A hosted status label sent to the short-code field names the right one.
+    const badStatus = await mcpClient.callToolRaw('run_report', {
+      report: 'reservationsAll',
+      filters: [{ field: 'status_code', operator: '=', value: 'No Show' }],
+    });
+    expect(badStatus.isError).toBe(true);
+    expect(badStatus.content[0]!.text).toContain('filter on status.');
+  });
+
+  test('run_report should answer queries written for the hosted server', async ({
+    mcpClient,
+  }) => {
+    const refunds = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'salesRefunds',
+      startDate: localDay(-27),
+      endDate: localDay(0),
+      fields: [
+        'payment_id',
+        'status',
+        'is_credited',
+        'total_refunded',
+        'total_credited',
+      ],
+    });
+    expect(refunds['rows']).toEqual(
+      expect.arrayContaining([
+        {
+          payment_id: 'pay_08',
+          status: 'credited',
+          is_credited: true,
+          total_refunded: 0,
+          total_credited: 50,
+        },
+      ]),
+    );
+
+    const noShows = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'reservationsAll',
+      startDate: localDay(-6),
+      endDate: localDay(0),
+      filters: [{ field: 'status', operator: '=', value: 'No Show' }],
+      fields: ['reservation_id', 'status', 'class_time'],
+    });
+    expect(noShows['rows']).toHaveLength(1);
+    expect(noShows['rows'][0]['status']).toBe('No Show');
+    expect(noShows['rows'][0]['class_time']).toMatch(/-0[45]:00$/);
+
+    const firstVisits = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'clientsFirstVisit',
+      fields: ['client_id', 'name'],
+    });
+    expect(Object.keys(firstVisits['rows'][0])).toEqual(['client_id', 'name']);
+
+    const active = await mcpClient.callToolJson<Json>('run_report', {
+      report: 'subscriptionsActive',
+      filters: [{ field: 'interval', operator: '=', value: '1 month' }],
+      fields: ['purchase_id', 'interval'],
+    });
+    expect(active['rows']).toEqual([
+      { purchase_id: 'sub_regular', interval: '1 month' },
+    ]);
   });
 });

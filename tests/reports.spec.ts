@@ -85,6 +85,21 @@ describe('Report catalog', () => {
       'pivotField',
     );
     expect(describeReport('nope')).toBeUndefined();
+    expect(describeReport('salesAll')!.fieldAliases).toEqual({
+      email: 'client_email',
+    });
+    expect(describeReport('reservationsAll')!).not.toHaveProperty(
+      'fieldAliases',
+    );
+    expect(describeReport('clientsFirstVisit')!.fieldAliases).toEqual({
+      name: 'client_name',
+      email: 'client_email',
+      creation_date: 'first_visit_date',
+    });
+    const status = describeReport('reservationsAll')!.filters.find(
+      (f) => f.field === 'status',
+    );
+    expect(status?.allowedValues).toContain('No Show');
     expect(findReport('salesTips')?.id).toBe('salesTips');
   });
 
@@ -339,14 +354,16 @@ describe('runReport over the mock Partner API', () => {
         },
       });
       expect(result.aggregates.rowCount).toBe(9);
+      // pay_12 is a cash refund; pay_08's $50 went to account credit.
       expect(result.aggregates.totals).toEqual({
         total_amount: 935,
-        total_refunded: 250,
-        net_sales: 685,
+        total_refunded: 200,
+        total_credited: 50,
+        net_sales: 735,
       });
       expect(result.aggregates.averages['total_amount']).toBeCloseTo(103.89, 2);
       const categories = by(
-        result.aggregates.bySegment['category'] as Row[],
+        result.aggregates.bySegment['normalized_category'] as Row[],
         'value',
       );
       expect(categories.get('Subscription')).toEqual({
@@ -389,7 +406,7 @@ describe('runReport over the mock Partner API', () => {
         report: 'salesAll',
         ...lastDays(27),
         filters: [
-          { field: 'status', operator: '=', value: 'SUCCEEDED' },
+          { field: 'status', operator: 'in', value: ['succeeded', 'credited'] },
           { field: 'total_amount', operator: '>=', value: 100 },
           {
             field: 'category',
@@ -408,6 +425,54 @@ describe('runReport over the mock Partner API', () => {
       );
     });
 
+    it('should match category and payment type filters by key or label', async () => {
+      const byKey = await runReport({
+        report: 'salesAll',
+        ...lastDays(27),
+        filters: [
+          {
+            field: 'normalized_category',
+            operator: 'in',
+            value: ['classPack'],
+          },
+        ],
+      });
+      const byLabel = await runReport({
+        report: 'salesAll',
+        ...lastDays(27),
+        filters: [{ field: 'category', operator: '=', value: 'Class Pack' }],
+      });
+      expect(byKey.totalRows).toBe(3);
+      expect(byLabel.totalRows).toBe(3);
+      const card = await runReport({
+        report: 'salesAll',
+        ...lastDays(27),
+        filters: [{ field: 'payment_type', operator: '=', value: 'card' }],
+      });
+      const stripe = await runReport({
+        report: 'salesAll',
+        ...lastDays(27),
+        filters: [{ field: 'payment_type', operator: '=', value: 'stripe' }],
+      });
+      expect(card.totalRows).toBe(7);
+      expect(stripe.totalRows).toBe(7);
+    });
+
+    it("should write timestamps with the studio's offset and add client tags", async () => {
+      const result = await runReport({
+        report: 'salesAll',
+        ...lastDays(27),
+        filters: [{ field: 'payment_id', operator: '=', value: 'pay_08' }],
+        fields: ['creation_date', 'tag_ids', 'tags'],
+      });
+      const row = rowsOf(result)[0]!;
+      expect(row['creation_date']).toMatch(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}-0[45]:00$/,
+      );
+      expect(row['tag_ids']).toEqual(expect.any(Array));
+      expect(row['tags']).toEqual(expect.any(Array));
+    });
+
     it('should filter on an array field and a client', async () => {
       const result = await runReport({
         report: 'salesAll',
@@ -420,17 +485,37 @@ describe('runReport over the mock Partner API', () => {
       expect(rowsOf(result).map((r) => r['payment_id'])).toEqual(['pay_10']);
     });
 
-    it('should keep partially refunded payments in successful sales', async () => {
+    it('should keep credited payments in successful sales at full value, and drop refunded ones', async () => {
       const result = await runReport({
         report: 'salesSuccessful',
         ...lastDays(27),
       });
       expect(result.totalRows).toBe(7);
       expect(result.aggregates.totals['total_amount']).toBe(585);
-      expect(result.aggregates.totals['net_sales']).toBe(535);
-      expect(rowsOf(result).map((r) => r['payment_id'])).not.toContain(
-        'pay_12',
-      );
+      expect(result.aggregates.totals['total_refunded']).toBe(0);
+      expect(result.aggregates.totals['total_credited']).toBe(50);
+      expect(result.aggregates.totals['net_sales']).toBe(585);
+      const ids = rowsOf(result).map((r) => r['payment_id']);
+      expect(ids).toContain('pay_08');
+      expect(ids).not.toContain('pay_12');
+    });
+
+    it('should split credits from refunds and filter on them', async () => {
+      const credited = await runReport({
+        report: 'salesRefunds',
+        ...lastDays(27),
+        filters: [{ field: 'is_credited', operator: '=', value: true }],
+        fields: ['payment_id', 'status', 'raw_status', 'total_credited'],
+      });
+      expect(rowsOf(credited)).toEqual([
+        {
+          payment_id: 'pay_08',
+          status: 'credited',
+          raw_status: 'succeeded',
+          total_credited: 50,
+        },
+      ]);
+      expect(credited.coverageNotes.join(' ')).toContain('account credit');
     });
 
     it('should list refunds and failed payments', async () => {
@@ -443,7 +528,8 @@ describe('runReport over the mock Partner API', () => {
           .map((r) => r['payment_id'])
           .sort(),
       ).toEqual(['pay_08', 'pay_12']);
-      expect(refunds.aggregates.totals['total_refunded']).toBe(250);
+      expect(refunds.aggregates.totals['total_refunded']).toBe(200);
+      expect(refunds.aggregates.totals['total_credited']).toBe(50);
       const failed = await runReport({
         report: 'salesFailedInvoicePayments',
         ...lastDays(45),
@@ -470,8 +556,9 @@ describe('runReport over the mock Partner API', () => {
       expect(rows[0]).toMatchObject({
         category_key: 'subscription',
         amount: 300,
-        refunded: 50,
-        net_sales: 250,
+        // pay_08's $50 went to account credit, not back to the client.
+        refunded: 0,
+        net_sales: 300,
         count: 2,
         payments: 2,
         average_amount: 150,
@@ -481,7 +568,7 @@ describe('runReport over the mock Partner API', () => {
       expect(rows[2]).toMatchObject({ count: 4, tax_amount: 1.2 });
       expect(result.aggregates.totals).toEqual({
         amount: 560,
-        net_sales: 510,
+        net_sales: 560,
         count: 9,
       });
     });
@@ -539,7 +626,7 @@ describe('runReport over the mock Partner API', () => {
           clients: 1,
           paying_clients: 1,
           total_transactions: 1,
-          total_revenue: 100,
+          total_revenue: 150,
         },
         {
           source: 'Website signup',
@@ -557,7 +644,7 @@ describe('runReport over the mock Partner API', () => {
         },
       ]);
       expect(result.aggregates.totals).toEqual({
-        total_revenue: 223,
+        total_revenue: 273,
         clients: 4,
       });
     });
@@ -579,6 +666,58 @@ describe('runReport over the mock Partner API', () => {
       expect(labels.get('Late Canceled')?.['count']).toBe(1);
       expect(labels.get('Waitlisted')?.['count']).toBe(1);
       expect(result.coverageNotes[0]).toContain('class rosters');
+      expect(result.coverageNotes.join(' ')).toContain('substitutes');
+    });
+
+    it("should use Arketa's status labels in status, with the short code in status_code", async () => {
+      const noShows = await runReport({
+        report: 'reservationsAll',
+        ...lastDays(6),
+        filters: [{ field: 'status', operator: '=', value: 'no show' }],
+        fields: ['reservation_id', 'status', 'status_code', 'class_time'],
+      });
+      expect(rowsOf(noShows)).toEqual([
+        expect.objectContaining({
+          reservation_id: 'res_p1b',
+          status: 'No Show',
+          status_code: 'booked',
+        }),
+      ]);
+      // class_time carries the studio's UTC offset, as in Arketa.
+      expect(rowsOf(noShows)[0]!['class_time']).toMatch(/[+-]\d{2}:\d{2}$/);
+      const booked = await runReport({
+        report: 'reservationsAll',
+        ...lastDays(6),
+        filters: [
+          {
+            field: 'status_code',
+            operator: 'in',
+            value: ['booked', 'canceled'],
+          },
+        ],
+      });
+      expect(booked.totalRows).toBe(2);
+    });
+
+    it('should reject a status value that belongs to the other field, naming it', async () => {
+      await expect(
+        runReport({
+          report: 'reservationsAll',
+          ...lastDays(6),
+          filters: [{ field: 'status', operator: '=', value: 'checkedIn' }],
+        }),
+      ).rejects.toThrow(/Invalid value 'checkedIn' for 'status'.*status_code/);
+      await expect(
+        runReport({
+          report: 'reservationsAll',
+          ...lastDays(6),
+          filters: [
+            { field: 'status_code', operator: 'in', value: ['No Show'] },
+          ],
+        }),
+      ).rejects.toThrow(
+        /Invalid value 'No Show' for 'status_code'.*filter on status\./,
+      );
     });
 
     it('should filter reservations by visit, instructor and class day', async () => {
@@ -722,6 +861,34 @@ describe('runReport over the mock Partner API', () => {
       expect(result.aggregates.totals['price']).toBe(600);
     });
 
+    it('should derive the billing interval from repeat charges', async () => {
+      const result = await runReport({
+        report: 'subscriptionsActive',
+        fields: [
+          'purchase_id',
+          'interval',
+          'subscription_id',
+          'is_intro_offer',
+        ],
+      });
+      const rows = by(rowsOf(result), 'purchase_id');
+      // pay_01 and pay_03 are 30 days apart; pay_02 failed.
+      expect(rows.get('sub_regular')).toEqual({
+        purchase_id: 'sub_regular',
+        interval: '1 month',
+        subscription_id: 'sub_regular',
+        is_intro_offer: false,
+      });
+      // One charge in the lookback: unknown.
+      expect(rows.get('sub_pastdue')?.['interval']).toBeNull();
+      expect(result.coverageNotes.join(' ')).toContain('interval');
+      const monthly = await runReport({
+        report: 'subscriptionsActive',
+        filters: [{ field: 'interval', operator: '=', value: '1 month' }],
+      });
+      expect(monthly.totalRows).toBe(1);
+    });
+
     it('should find cancelled, cancelling, past-due and paused memberships', async () => {
       const cancelled = await runReport({ report: 'subscriptionsCancelled' });
       expect(rowsOf(cancelled).map((r) => r['purchase_id'])).toEqual([
@@ -835,7 +1002,40 @@ describe('runReport over the mock Partner API', () => {
         total_spend: 39,
         total_payments: 1,
       });
+      expect(rows.get('cli_converted')).toMatchObject({
+        currency: 'USD',
+        first_payment: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
+        last_payment: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
+        last_visit: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
+        tag_ids: expect.any(Array),
+      });
       expect(result.aggregates.totals['total_spend']).toBe(214);
+    });
+
+    it("should accept Arketa's field names as aliases", async () => {
+      const result = await runReport({
+        report: 'clientsFirstVisit',
+        dateField: 'creation_date',
+        filters: [
+          {
+            field: 'creation_date',
+            operator: '>=',
+            value: addDays(today(), -60),
+          },
+        ],
+        fields: ['client_id', 'name', 'email', 'creation_date'],
+      });
+      const row = by(rowsOf(result), 'client_id').get('cli_converted');
+      expect(row).toEqual({
+        client_id: 'cli_converted',
+        name: 'Jules Sample',
+        email: expect.any(String),
+        creation_date: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
+      });
+      expect(result.range?.dateField).toBe('first_visit_date');
+      await expect(
+        runReport({ report: 'clientsFirstVisit', fields: ['nickname'] }),
+      ).rejects.toThrow(/Unknown field\(s\) nickname/);
     });
 
     it('should show each client their last visit and current pack', async () => {

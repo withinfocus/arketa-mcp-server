@@ -29,6 +29,7 @@ import {
 } from './data.js';
 import {
   type DateRange,
+  isoLocal,
   localDate,
   localDateTime,
   localHour,
@@ -72,11 +73,18 @@ export const clientName = (c: {
 // payments use succeeded / canceled / requires_payment_method.
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether a payment was collected. 'credited' (refunded to account credit)
+ * still counts: the studio kept the money, as in Arketa's sales reports.
+ */
 export function isSuccessfulPayment(
   status: string | null | undefined,
 ): boolean {
   const s = (status ?? '').toLowerCase();
-  return /succeed|success|paid|complete|captured/.test(s) && !/refund/.test(s);
+  return (
+    /succeed|success|paid|complete|captured|credited/.test(s) &&
+    !/refund/.test(s)
+  );
 }
 
 export function isFailedPayment(status: string | null | undefined): boolean {
@@ -234,6 +242,57 @@ export function unitsSold(
   return Math.max(offerings.length, 1);
 }
 
+/**
+ * Splits a payment's `amount_refunded` into money returned and money turned
+ * into account credit. On Stripe (card) payments the Partner API's
+ * `amount_refunded` is the amount refunded to account credit: in testing it
+ * matched Arketa's `total_credited` on all 15 credited payments, and the two
+ * card refunds made in Stripe left it at 0. On cash and other payments, or
+ * when the status itself says refunded, it is a real refund.
+ */
+export function splitRefund(
+  paymentType: string | null | undefined,
+  status: string | null | undefined,
+  amountRefunded: number,
+): { refunded: number; credited: number } {
+  return /stripe/i.test(paymentType ?? '') && !/refund/i.test(status ?? '')
+    ? { refunded: 0, credited: amountRefunded }
+    : { refunded: amountRefunded, credited: 0 };
+}
+
+/**
+ * A payment row Arketa counts as a sale (salesSuccessful): collected or
+ * credited, or partly refunded with money left. Fully refunded payments are
+ * left out.
+ */
+export function isCollectedRow(row: Row): boolean {
+  return (
+    isSuccessfulPayment(row['status'] as string) ||
+    (/partial/.test(String(row['status']).toLowerCase()) &&
+      (row['net_sales'] as number) > 0)
+  );
+}
+
+/** Arketa's payment status: credited and refunded payments get their own. */
+export function paymentStatus(
+  raw: string | null | undefined,
+  amount: number,
+  refunded: number,
+  credited: number,
+): string | null {
+  if (credited > 0 && isSuccessfulPayment(raw)) return 'credited';
+  if (refunded > 0 && refunded >= amount) return 'refunded';
+  if (refunded > 0) return 'partially_refunded';
+  return raw ?? null;
+}
+
+/** Arketa calls Stripe payments 'card'; other payment types are unchanged. */
+export const paymentTypeLabel = (type: string | null | undefined) =>
+  type ? (/^stripe$/i.test(type) ? 'card' : type) : null;
+
+const locationIdByName = (ctx: StudioContext) =>
+  new Map([...ctx.locationNames].map(([id, name]) => [name, id]));
+
 export async function paymentRows(
   range: DateRange,
   ctx: StudioContext,
@@ -242,8 +301,11 @@ export async function paymentRows(
   const rows = records.map((p) => {
     const currency = p.currency?.toUpperCase() || ctx.currency;
     const amount = p.amount_dollars ?? toMajor(p.amount, currency);
-    const refunded =
-      p.amount_refunded_dollars ?? toMajor(p.amount_refunded, currency);
+    const { refunded, credited } = splitRefund(
+      p.payment_type,
+      p.status,
+      p.amount_refunded_dollars ?? toMajor(p.amount_refunded, currency),
+    );
     const created = p.created_at ? new Date(p.created_at) : null;
     const categories = p.normalized_category ?? [];
     return {
@@ -252,21 +314,29 @@ export async function paymentRows(
       creation_date_local: created
         ? localDateTime(created, ctx.timezone)
         : null,
-      status: p.status ?? null,
+      status: paymentStatus(p.status, amount, refunded, credited),
+      raw_status: p.status ?? null,
       total_amount: amount,
       total_refunded: refunded,
+      total_credited: credited,
+      is_credited: credited > 0,
       net_sales: roundMoney(amount - refunded),
       tax: p.tax ?? null,
       currency,
-      normalized_category: categories,
+      // As in Arketa: category is the key array, normalized_category its label.
+      category: categories,
+      normalized_category: categoryLabel(categories[0]),
       category_key: categories[0] ?? null,
-      category: categoryLabel(categories[0]),
       units: unitsSold(p.description, p.offering_name ?? []),
       offering_name: p.offering_name ?? [],
       pricing_option: p.offering_name?.[0] ?? null,
       description: p.description ?? null,
       source: p.source ?? null,
-      payment_type: p.payment_type ?? null,
+      payment_type: paymentTypeLabel(p.payment_type),
+      raw_payment_type: p.payment_type ?? null,
+      location_id: p.location_name
+        ? (locationIdByName(ctx).get(p.location_name) ?? null)
+        : null,
       location_name: p.location_name ?? null,
       seller_name: p.seller_name ?? null,
       promo_code: p.promo_code ?? null,
@@ -324,16 +394,21 @@ export async function reservationRows(
         }),
   ]);
   const now = new Date();
+  const learned = learnInstructorNames(classes, bookings.values(), ctx);
   const rows: Row[] = [];
   for (const c of classes) {
     for (const entry of rosters.get(c.id) ?? []) {
-      rows.push(reservationRow(c, entry, bookings.get(entry.id), ctx, now));
+      rows.push(
+        reservationRow(c, entry, bookings.get(entry.id), ctx, now, learned),
+      );
     }
   }
-  const checksIn = studioChecksIn(rows.map((r) => r['status'] as RosterStatus));
+  const checksIn = studioChecksIn(
+    rows.map((r) => r['status_code'] as RosterStatus),
+  );
   for (const row of rows) {
     row['is_visit'] = isVisit(
-      row['status'] as RosterStatus,
+      row['status_code'] as RosterStatus,
       new Date(row['class_time'] as string),
       now,
       checksIn,
@@ -362,12 +437,53 @@ async function bookingDetails(
   return map;
 }
 
-export function classFields(c: ArketaClass, ctx: StudioContext): Row {
+/**
+ * An instructor's display name: the instructor list's, else one learned from
+ * the reservations export (instructors removed from the studio drop out of
+ * the list but keep their name on past bookings), else a labelled id.
+ */
+export function instructorName(
+  id: string,
+  ctx: StudioContext,
+  learned?: Map<string, string>,
+): string {
+  return (
+    ctx.instructorNames.get(id) ??
+    learned?.get(id) ??
+    `Unknown instructor (${id})`
+  );
+}
+
+/**
+ * Names for instructors missing from the instructor list, read from the
+ * export's instructor_name on bookings for their single-instructor classes.
+ */
+export function learnInstructorNames(
+  classes: ArketaClass[],
+  bookings: Iterable<ReservationReport>,
+  ctx: StudioContext,
+): Map<string, string> {
+  const byClass = new Map(classes.map((c) => [c.id, c]));
+  const learned = new Map<string, string>();
+  for (const r of bookings) {
+    const c = r.class_id ? byClass.get(r.class_id) : undefined;
+    if (!c || c.instructor_ids.length !== 1 || !r.instructor_name) continue;
+    const id = c.instructor_ids[0]!;
+    if (!ctx.instructorNames.has(id)) learned.set(id, r.instructor_name);
+  }
+  return learned;
+}
+
+export function classFields(
+  c: ArketaClass,
+  ctx: StudioContext,
+  learned?: Map<string, string>,
+): Row {
   const start = new Date(c.starts_at);
   return {
     class_id: c.id,
     class_name: c.name,
-    class_time: c.starts_at,
+    class_time: isoLocal(start, ctx.timezone),
     class_date: localDate(start, ctx.timezone),
     class_time_local: localDateTime(start, ctx.timezone),
     day_of_week: localWeekday(start, ctx.timezone),
@@ -377,7 +493,7 @@ export function classFields(c: ArketaClass, ctx: StudioContext): Row {
     instructor_ids_array: c.instructor_ids,
     instructor_name:
       c.instructor_ids
-        .map((id) => ctx.instructorNames.get(id) ?? id)
+        .map((id) => instructorName(id, ctx, learned))
         .join(', ') || null,
     location_id: c.location_id ?? null,
     location_name: c.location_id
@@ -396,23 +512,37 @@ function reservationRow(
   booking: ReservationReport | undefined,
   ctx: StudioContext,
   now: Date,
+  learned?: Map<string, string>,
 ): Row {
   const status = rosterStatus(entry);
   const lateCancel = isLateCancel(entry) || isLateCancel(booking ?? {});
   const classTime = new Date(c.starts_at);
+  const label = statusLabel(status, lateCancel, classTime, now);
   return {
     reservation_id: entry.id,
-    ...classFields(c, ctx),
+    ...classFields(c, ctx, learned),
+    currency: ctx.currency,
     client_id: entry.client_id ?? null,
     client_name: entry.client ? clientName(entry.client) : null,
-    status,
-    status_label: statusLabel(status, lateCancel, classTime, now),
+    client_email: entry.client?.email ?? null,
+    // Arketa's status is the label; the short code is kept as status_code.
+    status: label,
+    status_code: status,
+    status_label: label,
     raw_status: entry.status ?? null,
     checked_in: status === 'checkedIn',
     late_cancel: lateCancel,
     // Set for the whole result once the studio's visit rule is known.
     is_visit: false,
     booked_at: entry.created_at ?? booking?.date_purchased ?? null,
+    booking_id: booking?.booking_id ?? null,
+    date_purchased: booking?.date_purchased ?? null,
+    milestone: booking?.milestone ?? null,
+    canceled_at: booking?.canceled_at ?? null,
+    canceled_by: booking?.canceled_by ?? null,
+    coupon_code: booking?.coupon_code ?? null,
+    payment_id: booking?.payment_id ?? null,
+    location_address: booking?.location_address ?? null,
     checked_in_at: entry.checked_in_at ?? null,
     spot_name: entry.spot_name ?? null,
     reservation_type: booking?.reservation_type ?? null,
@@ -534,6 +664,7 @@ function purchaseFields(
     offering_id: p.offering_id ?? null,
     offering_type: p.type ?? null,
     price: purchasePrice(p, ctx),
+    currency: ctx.currency,
     subscription_status: p.status ? p.status.toLowerCase() : null,
     active_substatus: p.active_substatus ?? null,
     purchase_date: p.start_date ?? null,
@@ -554,6 +685,128 @@ function purchaseFields(
     updated_at: p.updated_at ?? null,
     credits_remaining: creditsLeft(p.remaining_uses),
     unlimited_credits: isUnlimitedCredits(p.remaining_uses),
+    is_intro_offer: isIntroOffer(p.name),
+  };
+}
+
+/**
+ * Arketa's billing interval labels and the gaps between charges, in days,
+ * each covers. Monthly charges land 28 to 31 days apart.
+ */
+const INTERVALS: Array<[label: string, min: number, max: number]> = [
+  ['1 week', 6, 8],
+  ['2 week', 13, 15],
+  ['3 week', 20, 22],
+  ['1 month', 27, 32],
+  ['2 month', 58, 63],
+  ['3 month', 88, 94],
+  ['6 month', 178, 186],
+  ['1 year', 360, 370],
+];
+
+/** Gaps shorter than this are retries or duplicate charges, not renewals. */
+const MIN_RENEWAL_GAP_DAYS = 5;
+
+/** How far back charges are read to find a membership's billing interval. */
+const INTERVAL_LOOKBACK_DAYS = 400;
+
+/**
+ * The billing interval implied by the times of a membership's charges: the
+ * median gap between them, snapped to Arketa's labels. Null with fewer than
+ * two charges or when the median fits no label.
+ */
+export function intervalFromCharges(times: Date[]): string | null {
+  const sorted = [...times].sort((a, b) => a.getTime() - b.getTime());
+  const gaps = sorted
+    .slice(1)
+    .map((t, i) => (t.getTime() - sorted[i]!.getTime()) / DAY_MS)
+    .filter((g) => g >= MIN_RENEWAL_GAP_DAYS)
+    .sort((a, b) => a - b);
+  if (!gaps.length) return null;
+  const median = gaps[Math.floor(gaps.length / 2)]!;
+  return (
+    INTERVALS.find(([, min, max]) => median >= min && median <= max)?.[0] ??
+    null
+  );
+}
+
+const chargeKey = (clientId: string, name: string) =>
+  `${clientId}|${name.trim().toLowerCase()}`;
+
+/**
+ * Adds `interval` to membership rows, derived from the spacing of the
+ * client's successful charges for the same plan over the last
+ * INTERVAL_LOOKBACK_DAYS. The Partner API has no billing cadence; rows with
+ * fewer than two charges (free plans, first period) get null.
+ */
+export async function withBillingIntervals(rows: Row[]): Promise<Row[]> {
+  const now = new Date();
+  const { records } = await paymentsBetween(
+    new Date(now.getTime() - INTERVAL_LOOKBACK_DAYS * DAY_MS),
+    now,
+  );
+  const charges = new Map<string, Date[]>();
+  for (const p of records) {
+    const clientId = p.client?.id;
+    if (!clientId || !p.created_at || !isSuccessfulPayment(p.status)) continue;
+    if (!(p.normalized_category ?? []).includes('subscription')) continue;
+    for (const name of new Set(p.offering_name ?? [])) {
+      const key = chargeKey(clientId, name);
+      const list = charges.get(key) ?? [];
+      list.push(new Date(p.created_at));
+      charges.set(key, list);
+    }
+  }
+  return rows.map((r) => {
+    const clientId = r['client_id'] as string | null;
+    const name = r['product_name'] as string | null;
+    const times =
+      clientId && name ? charges.get(chargeKey(clientId, name)) : undefined;
+    return { ...r, interval: times ? intervalFromCharges(times) : null };
+  });
+}
+
+/**
+ * A client's tags as Arketa's report rows carry them: tag ids and names. The
+ * Partner API gives tag names or ids on the client; each is resolved against
+ * the studio's tag list.
+ */
+export function clientTagFields(
+  client: Pick<Client, 'tags'> | undefined,
+  ctx: StudioContext,
+): { tag_ids: string[]; tags: string[] } {
+  const byName = new Map(ctx.tags.map((t) => [t.name.toLowerCase(), t.id]));
+  const tag_ids: string[] = [];
+  const tags: string[] = [];
+  for (const tag of client?.tags ?? []) {
+    const name = ctx.tagNames.get(tag);
+    if (name) {
+      tag_ids.push(tag);
+      tags.push(name);
+    } else {
+      const id = byName.get(tag.toLowerCase());
+      if (id) tag_ids.push(id);
+      tags.push(tag);
+    }
+  }
+  return { tag_ids, tags };
+}
+
+/** Adds the client's tag_ids and tags to rows that have a client_id. */
+export async function withClientTags(
+  set: RowSet,
+  ctx: StudioContext,
+): Promise<RowSet> {
+  const { clients } = await clientIndex();
+  return {
+    ...set,
+    rows: set.rows.map((r) => ({
+      ...r,
+      ...clientTagFields(
+        r['client_id'] ? clients.get(r['client_id'] as string) : undefined,
+        ctx,
+      ),
+    })),
   };
 }
 

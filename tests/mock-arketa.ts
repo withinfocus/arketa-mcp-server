@@ -328,7 +328,7 @@ export function buildFixtures(now: number = Date.now()): Fixtures {
     tax: 0,
     location_name: 'Main Street Studio',
     source: 'widget',
-    payment_type: 'card',
+    payment_type: 'stripe',
     promo_code: null,
     offering_name: offering,
     seller_name: null,
@@ -339,7 +339,7 @@ export function buildFixtures(now: number = Date.now()): Fixtures {
     payment(
       'pay_01',
       'cli_regular',
-      -40,
+      -35,
       15000,
       'succeeded',
       'subscription',
@@ -436,11 +436,13 @@ export function buildFixtures(now: number = Date.now()): Fixtures {
       'cli_lapsed',
       -20,
       20000,
-      'refunded',
+      'succeeded',
       'classPack',
       ['10 Class Pack'],
       {
         amount_refunded: 20000,
+        source: 'pos',
+        payment_type: 'cash',
       },
     ),
     payment(
@@ -603,6 +605,7 @@ export function buildFixtures(now: number = Date.now()): Fixtures {
       class_id: 'cls_past1',
       milestone: 13,
       payment_method: 'membership',
+      instructor_name: 'Jordan Placeholder',
     }),
     booking('res_u2a', 'cli_regular', 2, 'confirmed', {
       class_id: 'cls_up2',

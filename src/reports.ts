@@ -32,10 +32,15 @@ import {
   rosterStatus,
   subscriptionRows,
   visitHistory,
+  withBillingIntervals,
+  withClientTags,
+  clientTagFields,
+  isCollectedRow,
 } from './datasets.js';
 import {
   type DateRange,
   addDays,
+  isoLocal,
   localDate,
   localDateTime,
   localMidnightUtc,
@@ -60,6 +65,15 @@ interface FieldDef {
   operators: Operator[];
   /** Applied after a pivot (aggregate columns). */
   isAggregate?: boolean;
+  /** Values a filter may take; others are rejected (case-insensitive). */
+  allowedValues?: string[];
+  /** Added to the error for a value outside allowedValues. */
+  valueHint?: string;
+  /**
+   * Another row field the filter also matches on, so a filter written with
+   * either form (a category key or its label) finds the row.
+   */
+  matchAlso?: string;
 }
 
 interface ParameterDef {
@@ -87,6 +101,12 @@ export interface ReportDefinition {
   synonyms: string[];
   /** What differs from Arketa's report of the same id. */
   coverageNotes: string[];
+  /**
+   * Hosted Reporting MCP field names that differ here, mapped to this
+   * report's field. Accepted in fields, filters and dateField; projected
+   * rows use the name asked for.
+   */
+  fieldAliases?: Record<string, string>;
   /** Row field a startDate/endDate range applies to; none for snapshots. */
   dateField?: string;
   /** Range used when none is given, in days ending today. */
@@ -136,11 +156,21 @@ const bool = (field: string): FieldDef => ({
   type: 'boolean',
   operators: ['='],
 });
+const oneOf = (field: string, values: string[], hint?: string): FieldDef => ({
+  field,
+  type: 'string',
+  operators: ['in', '='],
+  allowedValues: values,
+  ...(hint ? { valueHint: hint } : {}),
+});
 const arr = (field: string): FieldDef => ({
   field,
   type: 'array',
   operators: ['in', '='],
 });
+
+const INSTRUCTOR_NOTE =
+  "instructor_name is the class's scheduled instructor: the Partner API does not record substitutes, so a sub-taught class stays with the original teacher (Arketa credits the sub). Instructors removed from the studio are named from the reservations export, else shown as 'Unknown instructor (<id>)'.";
 
 const VISIT_RULE =
   "Arketa's visit rule: at a studio that checks clients in, a visit is a check-in; at one that does not, a past booking that was not canceled also counts. The studio's kind is detected from the data (ARKETA_COUNTS_CHECK_INS overrides it).";
@@ -155,45 +185,52 @@ const ROSTER_NOTE =
 const paymentFilters = [
   ts('creation_date'),
   str('status'),
+  str('raw_status'),
   str('client_id'),
   str('payment_id'),
   str('invoice_id'),
-  arr('normalized_category'),
-  str('category'),
+  { ...str('normalized_category'), matchAlso: 'category' },
+  { ...arr('category'), matchAlso: 'normalized_category' },
   str('pricing_option'),
   str('source'),
-  str('payment_type'),
+  { ...str('payment_type'), matchAlso: 'raw_payment_type' },
+  str('raw_payment_type'),
+  str('location_id'),
   str('location_name'),
   str('seller_name'),
   str('promo_code'),
   num('total_amount'),
   num('total_refunded'),
+  num('total_credited'),
+  bool('is_credited'),
   num('net_sales'),
   num('tax'),
 ];
 const paymentAggregates = [
   { name: 'total_amount', label: 'Amount', isCurrency: true },
   { name: 'total_refunded', label: 'Total Refunded', isCurrency: true },
+  { name: 'total_credited', label: 'Total Credited', isCurrency: true },
   { name: 'net_sales', label: 'Net Sales', isCurrency: true },
 ];
 const paymentSegments = [
   { name: 'status', label: 'Status' },
-  { name: 'category', label: 'Category' },
+  { name: 'normalized_category', label: 'Category' },
   { name: 'pricing_option', label: 'Pricing Option' },
   { name: 'source', label: 'Sales Channel' },
   { name: 'payment_type', label: 'Payment Type' },
 ];
 const PAYMENT_GAPS =
   'Category, pricing option, channel, payment type, location, seller, tax and invoice id come from Partner API payment fields that Arketa does not document; they are null when Arketa omits them. Processing fees, discounts and gift-card splits are not available.';
+const PAYMENT_FIELDS_NOTE =
+  "As in Arketa, category is the array of category keys (subscription, classPack, dropin, ...) and normalized_category is its label (Subscription, Class Pack, Drop In); a filter on either accepts keys or labels. payment_type is Arketa's name ('card' for the Partner API's 'stripe', kept in raw_payment_type). tag_ids and tags are the client's tags.";
+/** Hosted's name for the payer's email. */
+const PAYMENT_ALIASES = { email: 'client_email' };
+const REFUND_NOTE =
+  "On card payments the Partner API's amount_refunded is the amount refunded to account credit, so it is reported as total_credited (status 'credited') and does not reduce net_sales, as in Arketa. Card refunds made in Stripe are not in the Partner API: total_refunded only covers cash and other non-card refunds. raw_status is the Partner API's own status.";
 
 /** Successful payments, keeping partial refunds with net_sales reduced. */
 function successfulRows(rows: Row[]): Row[] {
-  return rows.filter(
-    (r) =>
-      isSuccessfulPayment(r['status'] as string) ||
-      (/partial/.test(String(r['status']).toLowerCase()) &&
-        (r['net_sales'] as number) > 0),
-  );
+  return rows.filter(isCollectedRow);
 }
 
 function salesShare(
@@ -273,15 +310,17 @@ const salesReports: ReportDefinition[] = [
       'How many payments failed this month?',
     ],
     synonyms: ['transactions', 'payments', 'gross', 'all sales'],
-    coverageNotes: [PAYMENT_GAPS],
+    coverageNotes: [PAYMENT_GAPS, PAYMENT_FIELDS_NOTE, REFUND_NOTE],
     dateField: 'creation_date',
     defaultDays: 30,
     maxDays: 366,
     filters: paymentFilters,
+    fieldAliases: PAYMENT_ALIASES,
     aggregateFields: paymentAggregates,
     segmentFields: paymentSegments,
     sources: ['GET /payments'],
-    load: ({ range, ctx }) => paymentRows(range, ctx),
+    load: async ({ range, ctx }) =>
+      withClientTags(await paymentRows(range, ctx), ctx),
   },
   {
     id: 'salesSuccessful',
@@ -298,17 +337,20 @@ const salesReports: ReportDefinition[] = [
     synonyms: ['revenue', 'collected', 'net sales', 'total sales', 'income'],
     coverageNotes: [
       PAYMENT_GAPS,
-      'Successful means a status like succeeded/paid/complete that is not a full refund; partially refunded payments are kept with net_sales reduced by the refund.',
+      PAYMENT_FIELDS_NOTE,
+      REFUND_NOTE,
+      'Successful means a status like succeeded/paid/complete, or credited, that is not a full refund; partially refunded payments are kept with net_sales reduced by the refund.',
     ],
     dateField: 'creation_date',
     defaultDays: 30,
     maxDays: 366,
     filters: paymentFilters,
+    fieldAliases: PAYMENT_ALIASES,
     aggregateFields: paymentAggregates,
     segmentFields: paymentSegments,
     sources: ['GET /payments'],
     load: async ({ range, ctx }) => {
-      const set = await paymentRows(range, ctx);
+      const set = await withClientTags(await paymentRows(range, ctx), ctx);
       return { ...set, rows: successfulRows(set.rows) };
     },
   },
@@ -317,9 +359,10 @@ const salesReports: ReportDefinition[] = [
     title: 'Refunds',
     domain: 'Sales & Payments',
     description:
-      'Payments with money refunded, with original and refunded amount.',
-    whenToUse: 'Refund volume and value over a period.',
-    grain: 'One row per refunded payment.',
+      'Payments with money refunded or credited to the client, with original, refunded and credited amounts.',
+    whenToUse:
+      'Refund and account-credit volume and value over a period. total_refunded is money returned; total_credited is money turned into account credit (is_credited).',
+    grain: 'One row per refunded or credited payment.',
     exampleQuestions: [
       'How much did we refund in Q1?',
       'List all refunds this month',
@@ -327,19 +370,25 @@ const salesReports: ReportDefinition[] = [
     synonyms: ['refunds', 'money back', 'returns'],
     coverageNotes: [
       'The Partner API has no refund date or reason, so refunds are dated by the original payment date.',
+      REFUND_NOTE,
     ],
     dateField: 'creation_date',
     defaultDays: 30,
     maxDays: 366,
     filters: paymentFilters,
+    fieldAliases: PAYMENT_ALIASES,
     aggregateFields: paymentAggregates,
     segmentFields: paymentSegments,
     sources: ['GET /payments'],
     load: async ({ range, ctx }) => {
-      const set = await paymentRows(range, ctx);
+      const set = await withClientTags(await paymentRows(range, ctx), ctx);
       return {
         ...set,
-        rows: set.rows.filter((r) => (r['total_refunded'] as number) > 0),
+        rows: set.rows.filter(
+          (r) =>
+            (r['total_refunded'] as number) > 0 ||
+            (r['total_credited'] as number) > 0,
+        ),
       };
     },
   },
@@ -368,11 +417,12 @@ const salesReports: ReportDefinition[] = [
     defaultDays: 30,
     maxDays: 366,
     filters: paymentFilters,
+    fieldAliases: PAYMENT_ALIASES,
     aggregateFields: paymentAggregates,
     segmentFields: paymentSegments,
     sources: ['GET /payments'],
     load: async ({ range, ctx }) => {
-      const set = await paymentRows(range, ctx);
+      const set = await withClientTags(await paymentRows(range, ctx), ctx);
       return {
         ...set,
         rows: set.rows.filter((r) => isFailedPayment(r['status'] as string)),
@@ -411,8 +461,10 @@ const salesReports: ReportDefinition[] = [
     },
     transform: (rows) => {
       const totals = salesTotals(rows);
-      return groupRows(rows, ['category', 'category_key'], (group) =>
-        salesShare(group, totals),
+      return groupRows(
+        rows.map((r) => ({ ...r, category: r['normalized_category'] })),
+        ['category', 'category_key'],
+        (group) => salesShare(group, totals),
       ).sort((a, b) => (b['amount'] as number) - (a['amount'] as number));
     },
   },
@@ -529,7 +581,10 @@ const salesReports: ReportDefinition[] = [
         rows: pricingOptionSales(set.rows).map((r) => ({
           ...r,
           offering_name: r['pricing_option'] ?? r['description'] ?? null,
-          type: r['category_key'] === 'classPack' ? 'Pack' : r['category'],
+          type:
+            r['category_key'] === 'classPack'
+              ? 'Pack'
+              : r['normalized_category'],
         })),
       };
     },
@@ -561,6 +616,7 @@ const salesReports: ReportDefinition[] = [
     defaultDays: 30,
     maxDays: 366,
     filters: paymentFilters,
+    fieldAliases: PAYMENT_ALIASES,
     aggregateFields: paymentAggregates,
     segmentFields: [
       { name: 'seller_name', label: 'Seller' },
@@ -568,10 +624,10 @@ const salesReports: ReportDefinition[] = [
     ],
     sources: ['GET /payments'],
     load: async ({ range, ctx }) => {
-      const set = await paymentRows(range, ctx);
+      const set = await withClientTags(await paymentRows(range, ctx), ctx);
       const isTip = (r: Row) =>
         [
-          ...((r['normalized_category'] as string[]) ?? []),
+          ...((r['category'] as string[]) ?? []),
           ...((r['offering_name'] as string[]) ?? []),
         ].some((v) => /\btips?\b|gratuity/i.test(String(v)));
       return {
@@ -588,6 +644,20 @@ const salesReports: ReportDefinition[] = [
 // Reservations and attendance
 // ---------------------------------------------------------------------------
 
+const STATUS_LABELS = [
+  'Checked In',
+  'No Show',
+  'Late Canceled',
+  'Canceled',
+  'Booked',
+  'Waitlisted',
+];
+const STATUS_CODES = ['checkedIn', 'booked', 'waitlisted', 'canceled'];
+const STATUS_LABEL_HINT =
+  "status is Arketa's label. For the short codes (checkedIn, booked, waitlisted, canceled) filter on status_code.";
+const STATUS_CODE_HINT =
+  "status_code is the short code. For Arketa's labels (No Show, Late Canceled, ...) filter on status.";
+
 const reservationFilters = [
   ts('class_time'),
   ts('booked_at'),
@@ -599,8 +669,9 @@ const reservationFilters = [
   str('location_id'),
   str('service_id'),
   str('experience_type'),
-  str('status'),
-  str('status_label'),
+  oneOf('status', STATUS_LABELS, STATUS_LABEL_HINT),
+  oneOf('status_code', STATUS_CODES, STATUS_CODE_HINT),
+  oneOf('status_label', STATUS_LABELS, STATUS_LABEL_HINT),
   bool('checked_in'),
   bool('late_cancel'),
   bool('is_visit'),
@@ -665,8 +736,10 @@ const reservationReports: ReportDefinition[] = [
     synonyms: ['bookings', 'reservations', 'sign-ups'],
     coverageNotes: [
       ROSTER_NOTE,
-      'reservation_type, package_name and payment_method come from the reservations export, joined on booking id. Estimated revenue per booking is in the export but empty for every booking in testing; promo codes, guest passes and booking channel are not in the Partner API.',
-      `status_label is Arketa's status (Checked In, No Show, Late Canceled, Canceled, Booked, Waitlisted); status is the same in short form. ${VISIT_RULE}`,
+      'reservation_type, package_name, payment_method, booking_id, date_purchased, milestone, canceled_at, canceled_by, coupon_code, payment_id and location_address come from the reservations export, joined on booking id. Estimated revenue per booking is in the export but empty for every booking in testing; promo codes, guest passes and booking channel are not in the Partner API.',
+      `status is Arketa's status label (Checked In, No Show, Late Canceled, Canceled, Booked, Waitlisted), as in Arketa; status_label is the same, and status_code is the short form (checkedIn, booked, waitlisted, canceled), where a no-show is booked and a late cancel is canceled. ${VISIT_RULE}`,
+      'class_time is in the studio timezone with its UTC offset (2026-11-01T09:00:00-05:00), as in Arketa; class_time_local is the same time without the offset.',
+      INSTRUCTOR_NOTE,
     ],
     dateField: 'class_time',
     defaultDays: 7,
@@ -683,7 +756,8 @@ const reservationReports: ReportDefinition[] = [
       { name: 'checked_in', label: 'Checked In' },
     ],
     sources: ['GET /classes', 'GET /classes/{classId}/reservations'],
-    load: ({ range, ctx }) => reservationRows(range, ctx),
+    load: async ({ range, ctx }) =>
+      withClientTags(await reservationRows(range, ctx), ctx),
   },
   {
     id: 'reservationsAttendance',
@@ -702,6 +776,7 @@ const reservationReports: ReportDefinition[] = [
     synonyms: ['attendance totals', 'attendance trend', 'visits by class'],
     coverageNotes: [
       ROSTER_NOTE,
+      INSTRUCTOR_NOTE,
       VISIT_RULE,
       'Counts visits only, as Arketa does; canceled bookings and no-shows are in reservationsAll. Estimated revenue per visit is not reported: the Partner API leaves it empty.',
     ],
@@ -804,7 +879,7 @@ const reservationReports: ReportDefinition[] = [
         const base = {
           class_id: c.id,
           class_name: c.name,
-          class_time: c.starts_at,
+          class_time: isoLocal(new Date(c.starts_at), ctx.timezone),
           class_date: localDate(new Date(c.starts_at), ctx.timezone),
           experience_type: c.experience_type ?? null,
           location_id: c.location_id ?? null,
@@ -820,7 +895,7 @@ const reservationReports: ReportDefinition[] = [
             attendance_type: 'No-shows',
             total:
               new Date(c.starts_at).getTime() < now
-                ? entries.filter((r) => r['status'] === 'booked').length
+                ? entries.filter((r) => r['status_code'] === 'booked').length
                 : 0,
           },
         ];
@@ -859,6 +934,7 @@ const reservationReports: ReportDefinition[] = [
     ],
     coverageNotes: [
       ROSTER_NOTE,
+      INSTRUCTOR_NOTE,
       VISIT_RULE,
       'reservation_type (subscription, pack, drop in, ...) and package_name come from the reservations export, joined on booking id; bookings made more than ARKETA_BOOKING_LOOKBACK_DAYS (default 90) before the class are left null.',
     ],
@@ -973,6 +1049,7 @@ const subscriptionFilters = [
   str('product_name'),
   str('subscription_status'),
   str('active_substatus'),
+  str('interval'),
   bool('has_payment_method'),
   num('price'),
   num('credits_remaining'),
@@ -981,9 +1058,13 @@ const subscriptionSegments = [
   { name: 'subscription_status', label: 'Status' },
   { name: 'active_substatus', label: 'Active Substatus' },
   { name: 'product_name', label: 'Name' },
+  { name: 'interval', label: 'Interval' },
 ];
 const SUB_NOTE =
-  'price, cancellation_date, subscription_cancel_at, pause dates and has_payment_method are undocumented Partner API fields, null when Arketa omits them. Billing cadence and contract terms are not available, so price is per billing period, not necessarily monthly.';
+  'price, cancellation_date, subscription_cancel_at, pause dates and has_payment_method are undocumented Partner API fields, null when Arketa omits them. Contract terms are not available, and price is per billing period, not necessarily monthly. The hosted names id and subscription_id (purchase_id), subscription_created_date (purchase_date) and next_renewal_date (renewal_date) are accepted as aliases. is_intro_offer is recognized by name.';
+
+const INTERVAL_NOTE =
+  "interval (e.g. '1 month', '3 week', '1 year') is derived: the Partner API has no billing cadence, so it is the typical gap between the client's charges for the plan over the last 400 days, snapped to Arketa's labels. It matched Arketa on every membership with two or more charges in testing, and is null for free plans, memberships in their first period and charges billed to a family member's account.";
 
 function subscriptionReport(
   id: string,
@@ -1005,7 +1086,13 @@ function subscriptionReport(
     grain: 'One row per membership.',
     exampleQuestions: [],
     synonyms: ['memberships', 'subscriptions'],
-    coverageNotes: [SUB_NOTE, ...extraNotes],
+    coverageNotes: [SUB_NOTE, INTERVAL_NOTE, ...extraNotes],
+    fieldAliases: {
+      id: 'purchase_id',
+      subscription_id: 'purchase_id',
+      subscription_created_date: 'purchase_date',
+      next_renewal_date: 'renewal_date',
+    },
     dateField,
     maxDays: 3660,
     filters: subscriptionFilters,
@@ -1014,19 +1101,20 @@ function subscriptionReport(
     sources: ['GET /subscriptions', 'GET /offerings', 'GET /clients'],
     load: async ({ ctx }) => {
       const set = await subscriptionRows(ctx);
-      return {
-        ...set,
-        rows: set.rows
-          .filter(
-            (r) =>
-              (!statuses ||
-                statuses.includes(
-                  String(r['subscription_status']).toLowerCase(),
-                )) &&
-              keep(r),
-          )
-          .map(adjust),
-      };
+      const rows = set.rows
+        .filter(
+          (r) =>
+            (!statuses ||
+              statuses.includes(
+                String(r['subscription_status']).toLowerCase(),
+              )) &&
+            keep(r),
+        )
+        .map(adjust);
+      return withClientTags(
+        { ...set, rows: await withBillingIntervals(rows) },
+        ctx,
+      );
     },
   };
 }
@@ -1242,8 +1330,14 @@ const clientReports: ReportDefinition[] = [
     coverageNotes: [
       "A first visit is the client's checked-in booking with Arketa's visit milestone 1 (an undocumented export field), which matched Arketa's own list exactly in testing.",
       'Read from the reservations export over the studio history (ARKETA_HISTORY_START, else the oldest client record).',
-      "total_spend and total_payments are each client's successful payments over their whole history, to today.",
+      "total_spend, total_payments, first_payment and last_payment are each client's successful payments over their whole history, to today. last_visit is the client's latest visit since the first, by Arketa's visit rule.",
+      "Arketa's field names name, email and creation_date are accepted as aliases of client_name, client_email and first_visit_date. first_visit_date is in the studio timezone with its UTC offset, as in Arketa.",
     ],
+    fieldAliases: {
+      name: 'client_name',
+      email: 'client_email',
+      creation_date: 'first_visit_date',
+    },
     dateField: 'first_visit_date',
     defaultDays: 30,
     maxDays: 366,
@@ -1273,19 +1367,37 @@ const clientReports: ReportDefinition[] = [
         clientIndex(),
         historyStart().then((from) => paymentsBetween(from, now)),
       ]);
-      const spend = new Map<string, { total: number; count: number }>();
+      const spend = new Map<
+        string,
+        { total: number; count: number; first: string; last: string }
+      >();
       for (const p of payments.records) {
         const id = p.client?.id;
-        if (!id || !isSuccessfulPayment(p.status)) continue;
-        const s = spend.get(id) ?? { total: 0, count: 0 };
+        if (!id || !p.created_at || !isSuccessfulPayment(p.status)) continue;
+        const s = spend.get(id) ?? {
+          total: 0,
+          count: 0,
+          first: p.created_at,
+          last: p.created_at,
+        };
         s.total += p.amount_dollars ?? toMajor(p.amount, ctx.currency);
         s.count++;
+        if (p.created_at < s.first) s.first = p.created_at;
+        if (p.created_at > s.last) s.last = p.created_at;
         spend.set(id, s);
       }
       const visitsAfter = new Map<string, number>();
+      const lastVisit = new Map<string, Date>();
       for (const v of later.visits) {
         visitsAfter.set(v.client_id, (visitsAfter.get(v.client_id) ?? 0) + 1);
+        const seenAt = lastVisit.get(v.client_id);
+        if (!seenAt || v.class_time > seenAt) {
+          lastVisit.set(v.client_id, v.class_time);
+        }
       }
+      const locationIds = new Map(
+        [...ctx.locationNames].map(([id, name]) => [name, id]),
+      );
       const seen = new Set<string>();
       const rows: Row[] = [];
       const ordered = [...first.bookings].sort((a, b) =>
@@ -1301,7 +1413,7 @@ const clientReports: ReportDefinition[] = [
           client_name: client ? clientName(client) : null,
           client_email: client?.email ?? null,
           client_creation_date: client?.created_at ?? null,
-          first_visit_date: r.class_time,
+          first_visit_date: isoLocal(new Date(r.class_time!), ctx.timezone),
           first_visit_local: localDateTime(
             new Date(r.class_time!),
             ctx.timezone,
@@ -1313,8 +1425,19 @@ const clientReports: ReportDefinition[] = [
             (visitsAfter.get(r.client_id) ?? 1) - 1,
             0,
           ),
+          last_visit: lastVisit.has(r.client_id)
+            ? isoLocal(lastVisit.get(r.client_id)!, ctx.timezone)
+            : null,
+          location_id: r.location_name
+            ? (locationIds.get(r.location_name) ?? null)
+            : null,
+          location_name: r.location_name ?? null,
           total_spend: roundMoney(spend.get(r.client_id)?.total ?? 0),
           total_payments: spend.get(r.client_id)?.count ?? 0,
+          first_payment: spend.get(r.client_id)?.first ?? null,
+          last_payment: spend.get(r.client_id)?.last ?? null,
+          currency: ctx.currency,
+          ...clientTagFields(client, ctx),
         });
       }
       return {
@@ -1915,7 +2038,10 @@ const introReports: ReportDefinition[] = [
       'Who is in an intro offer now?',
     ],
     synonyms: ['intro offers', 'new student special', 'trial'],
-    coverageNotes: [INTRO_NOTE],
+    coverageNotes: [
+      INTRO_NOTE,
+      "total_booking_count counts bookings over the offer's real length (21 days for a 21-day offer); Arketa counts a 7-day window, so it is higher here. Arketa's total_percent_converted is not reported: use introOfferConversion's conversion_rate.",
+    ],
     dateField: 'created_at',
     defaultDays: 30,
     maxDays: 731,
@@ -2124,6 +2250,7 @@ export function describeReport(id: string) {
     defaultRangeDays: report.defaultDays ?? null,
     maxRangeDays: report.maxDays ?? null,
     filters: report.filters,
+    ...(report.fieldAliases ? { fieldAliases: report.fieldAliases } : {}),
     aggregateFields: report.aggregateFields,
     segmentFields: report.segmentFields,
     parameters: report.parameters ?? [],
@@ -2160,6 +2287,26 @@ const DEFAULT_ROW_LIMIT = 50;
 /** Rough cap on returned row JSON, so a result fits a model's context. */
 const MAX_ROWS_CHARS = 120_000;
 
+/** A UTC ISO timestamp, as the Partner API writes them. */
+const UTC_ISO =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]00:?00)$/;
+
+/**
+ * Writes a row's UTC timestamps in the studio timezone with its offset, as
+ * Arketa's reports do (2026-11-01T09:00:00-05:00). Filters and ranges have
+ * already been applied; the instants are unchanged.
+ */
+export function localizeTimes(row: Row, tz: string): Row {
+  const out: Row = {};
+  for (const [key, value] of Object.entries(row)) {
+    out[key] =
+      typeof value === 'string' && UTC_ISO.test(value)
+        ? isoLocal(new Date(value), tz)
+        : value;
+  }
+  return out;
+}
+
 function toTime(value: unknown, tz: string): number | undefined {
   if (value === null || value === undefined || value === '') return undefined;
   const s = String(value);
@@ -2191,7 +2338,18 @@ export function matchesFilter(
   def: FieldDef | undefined,
   tz: string,
 ): boolean {
-  const actual = row[filter.field];
+  if (def?.matchAlso && matchesValue(row[def.matchAlso], filter, def, tz)) {
+    return true;
+  }
+  return matchesValue(row[filter.field], filter, def, tz);
+}
+
+function matchesValue(
+  actual: unknown,
+  filter: ReportFilter,
+  def: FieldDef | undefined,
+  tz: string,
+): boolean {
   const wanted = filter.value;
   if (filter.operator === 'in' || Array.isArray(wanted)) {
     const set = (Array.isArray(wanted) ? wanted : [wanted]).map(String);
@@ -2316,9 +2474,14 @@ export async function runReport(args: RunReportArgs) {
     );
   }
 
-  const dateField = args.dateField ?? report.dateField;
+  const resolve = (field: string) =>
+    report.filters.some((f) => f.field === field)
+      ? field
+      : (report.fieldAliases?.[field] ?? field);
+  const askedDateField = args.dateField && resolve(args.dateField);
+  const dateField = askedDateField ?? report.dateField;
   if (args.dateField) {
-    const def = report.filters.find((f) => f.field === args.dateField);
+    const def = report.filters.find((f) => f.field === askedDateField);
     if (!def || def.type !== 'timestamp') {
       throw new Error(
         `dateField '${args.dateField}' is not a date field of '${report.id}'. Date fields: ${
@@ -2349,7 +2512,10 @@ export async function runReport(args: RunReportArgs) {
   }
 
   const filterDefs = new Map(report.filters.map((f) => [f.field, f]));
-  const filters = args.filters ?? [];
+  const filters = (args.filters ?? []).map((f) => ({
+    ...f,
+    field: resolve(f.field),
+  }));
   for (const filter of filters) {
     if (!filterDefs.has(filter.field)) {
       throw new Error(
@@ -2361,6 +2527,17 @@ export async function runReport(args: RunReportArgs) {
       throw new Error(
         `Operator '${filter.operator}' is not valid for '${filter.field}'. Use ${def.operators.join(' ')}.`,
       );
+    }
+    if (def.allowedValues) {
+      const allowed = def.allowedValues.map((v) => v.toLowerCase());
+      const bad = (
+        Array.isArray(filter.value) ? filter.value : [filter.value]
+      ).filter((v) => !allowed.includes(String(v).toLowerCase()));
+      if (bad.length) {
+        throw new Error(
+          `Invalid value ${bad.map((v) => `'${v}'`).join(', ')} for '${filter.field}' in '${report.id}'. Allowed: ${def.allowedValues.join(', ')}.${def.valueHint ? ` ${def.valueHint}` : ''}`,
+        );
+      }
     }
   }
   const rowFilters = filters.filter(
@@ -2384,18 +2561,24 @@ export async function runReport(args: RunReportArgs) {
   let projected = rows;
   if (args.fields?.length) {
     const known = new Set(rows.flatMap((r) => Object.keys(r)));
-    const unknown = rows.length ? args.fields.filter((f) => !known.has(f)) : [];
+    const source = (f: string) =>
+      known.has(f) ? f : (report.fieldAliases?.[f] ?? f);
+    const unknown = rows.length
+      ? args.fields.filter((f) => !known.has(source(f)))
+      : [];
     if (unknown.length) {
       throw new Error(
         `Unknown field(s) ${unknown.join(', ')} for '${report.id}'. Row fields: ${[...known].join(', ')}.`,
       );
     }
     projected = rows.map((r) =>
-      Object.fromEntries(args.fields!.map((f) => [f, r[f] ?? null])),
+      Object.fromEntries(args.fields!.map((f) => [f, r[source(f)] ?? null])),
     );
   }
   const limit = Math.min(args.limit ?? DEFAULT_ROW_LIMIT, 2000);
-  const { rows: returned, cappedForSize } = capRows(projected.slice(0, limit));
+  const { rows: returned, cappedForSize } = capRows(
+    projected.slice(0, limit).map((r) => localizeTimes(r, tz)),
+  );
 
   const notes = [...report.coverageNotes, ...loaded.notes];
   if (!rangeGiven && report.defaultDays !== undefined && report.dateField) {

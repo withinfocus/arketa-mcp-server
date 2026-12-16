@@ -506,11 +506,12 @@ describe('Answer tools', () => {
       expect(result['spendLast365Days']).toBe(321);
     });
 
-    it('client_overview should subtract refunds and note unreadable payments', async () => {
+    it('client_overview should keep account credits in spend and note unreadable payments', async () => {
       const converted = await call('client_overview', {
         clientId: 'cli_converted',
       });
-      expect(converted['spendLast365Days']).toBe(100);
+      // pay_08's $50 refund went to account credit, so the $150 still counts.
+      expect(converted['spendLast365Days']).toBe(150);
       expect(converted['hasUnlimitedCredits']).toBe(false);
       fixtures.override = (r) =>
         r.path.endsWith('/payments') ? { status: 403, body: {} } : undefined;
@@ -563,6 +564,23 @@ describe('Answer tools', () => {
         category: ['retailProduct'],
         pricingOption: ['Mat Rental', 'Water'],
         channel: 'widget',
+      });
+    });
+
+    it('find_payment should tell account credits from refunds', async () => {
+      const credited = await call('find_payment', { paymentId: 'pay_08' });
+      expect(credited).toMatchObject({
+        status: 'credited',
+        rawStatus: 'succeeded',
+        amount: 150,
+        amountRefunded: 0,
+        amountCredited: 50,
+      });
+      const refunded = await call('find_payment', { paymentId: 'pay_12' });
+      expect(refunded).toMatchObject({
+        status: 'refunded',
+        amountRefunded: 200,
+        amountCredited: 0,
       });
     });
 
@@ -627,10 +645,12 @@ describe('Answer tools', () => {
           ([k, v]) => [k, v['value']],
         ),
       );
+      // Gross is salesSuccessful's total: pay_12, fully refunded in cash, is
+      // left out but counted in refunds; pay_08's account credit is a sale.
       expect(values).toEqual({
         grossRevenue: 585,
-        refunds: 250,
-        revenueAfterRefunds: 335,
+        refunds: 200,
+        revenueAfterRefunds: 585,
         payments: 7,
         bookings: 4,
         attendance: 2,
@@ -655,7 +675,7 @@ describe('Answer tools', () => {
         endDate: addDays(today(), -28),
       });
       const gross = result['metrics']['grossRevenue'];
-      // pay_01 (40 days ago) and pay_04 (33 days ago) fall in the prior 28 days.
+      // pay_01 (35 days ago) and pay_04 (33 days ago) fall in the prior 28 days.
       expect(gross).toEqual({
         value: 585,
         previous: 300,
@@ -701,7 +721,7 @@ describe('Answer tools', () => {
       });
       expect(result['totals']).toEqual({
         gross: { value: 585 },
-        refunds: { value: 250 },
+        refunds: { value: 200 },
         payments: { value: 7 },
         tips: { value: 5 },
       });
@@ -711,7 +731,7 @@ describe('Answer tools', () => {
         key: 'Subscription',
         amount: 300,
         count: 2,
-        netSales: 250,
+        netSales: 300,
       });
       expect(category['total']).toBe(560);
       expect(pricingOption['rows'].map((r: Json) => r['key'])).toEqual([
@@ -721,17 +741,16 @@ describe('Answer tools', () => {
         'Tip',
       ]);
       expect(source['rows']).toEqual([
-        { key: 'App signup', amount: 100, count: 1 },
+        { key: 'App signup', amount: 150, count: 1 },
         { key: 'Website signup', amount: 39, count: 1 },
         { key: 'unknown', amount: 25, count: 1 },
       ]);
+      // pay_08's $50 went to account credit: counted apart from refunds.
       expect(refunds).toEqual({
-        total: 250,
-        count: 2,
-        topOfferings: [
-          { key: '10 Class Pack', amount: 200 },
-          { key: 'Unlimited Monthly', amount: 50 },
-        ],
+        total: 200,
+        count: 1,
+        topOfferings: [{ key: '10 Class Pack', amount: 200 }],
+        credited: { total: 50, count: 1 },
       });
       expect(tips).toEqual({ total: 5, count: 1 });
     });
