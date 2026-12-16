@@ -1280,13 +1280,39 @@ describe('runReport over the mock Partner API', () => {
           clients: 2,
         },
       ]);
+    });
+
+    it('should list each client with their source, first payment and first membership', async () => {
       const sources = await runReport({ report: 'clientSources' });
-      expect(rowsOf(sources)[0]).toEqual({
-        source: 'Website signup',
-        clients: 5,
-        percent_of_clients: 50,
+      expect(sources.totalRows).toBe(10);
+      expect(
+        by(sources.aggregates.bySegment['source'] as Row[], 'value').get(
+          'Website signup',
+        )?.['count'],
+      ).toBe(5);
+      const rows = by(rowsOf(sources), 'client_id');
+      expect(rows.get('cli_converted')).toMatchObject({
+        source: 'App signup',
+        created_source: 'app_signup',
+        first_name: 'Jules',
+        client_creation_date: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
+        first_subscription_date: expect.stringMatching(/[+-]\d{2}:\d{2}$/),
       });
-      expect(sources.aggregates.totals['clients']).toBe(10);
+      expect(rows.get('cli_intro_stalled')).toMatchObject({
+        source: null,
+        created_source: null,
+        first_subscription_date: null,
+      });
+      // The first successful payment, with its location.
+      const paid = rowsOf(sources).find((r) => r['first_payment_date']);
+      expect(paid?.['location_id']).toBe('loc_main');
+      const byEmail = await runReport({
+        report: 'clientSources',
+        filters: [{ field: 'source', operator: '=', value: 'App signup' }],
+        fields: ['client_id', 'email'],
+      });
+      expect(byEmail.rows).toHaveLength(2);
+      expect(rowsOf(byEmail)[0]!['email']).toEqual(expect.any(String));
     });
 
     it('should list referrals with names', async () => {
