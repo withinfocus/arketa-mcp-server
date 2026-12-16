@@ -57,6 +57,11 @@ export const KNOWN_GAPS = [
         note: "Hosted skips some packs by a rule that could not be reproduced (one known case: one credit left, no recent visits).",
     },
     {
+        case: "clients_at_risk",
+        metric: "^lapsed_regular\\.",
+        note: "Hosted's rule also weighs whether visits were 'usually in the same class slot', which could not be reproduced; borderline regulars with varied slots can be listed locally only.",
+    },
+    {
         case: "studio_brief",
         metric: ".*",
         note: "Hosted shows at most 5 findings and drops small ones; local lists every rule it supports, and cannot see contract_ending or cancel_pending.",
@@ -111,7 +116,7 @@ export const KNOWN_GAPS = [
     {
         case: "report:reservationsAttendance",
         metric: "^rows$",
-        note: "Hosted also groups by booking date, booking source and pricing option, so it has more, smaller rows; visit totals match.",
+        note: "Hosted also groups by booking_location (booking channel) and payment method from its own records, which the Partner API lacks, so it has a few more, smaller rows; visit totals match.",
     },
     {
         case: "report:(salesAll|salesSuccessful|salesRefunds|salesFailedInvoicePayments|salesTips)",
@@ -156,7 +161,7 @@ export const KNOWN_GAPS = [
     },
     {
         case: "report:reservationsAll",
-        metric: "^field:(checked_in_by.*|booking_location|guest_pass|is_recurring|pricing_option_ids|pricing_option_names|service_type|transactional_sms_opt_in|email_marketing_opt_in|estimated_integration_revenue|gross_amount_paid|net_amount_paid|package_period_start|package_period_end|class_time_only)$",
+        metric: "^field:(checked_in_by.*|booking_location|is_recurring|transactional_sms_opt_in|email_marketing_opt_in|estimated_integration_revenue|gross_amount_paid|net_amount_paid|package_period_start|package_period_end|class_time_only)$",
         note: "Not in the Partner API, or always empty in its reservations export (amounts paid, package periods, marketing opt-in). class_time_local replaces class_time_only.",
     },
     {
@@ -166,8 +171,43 @@ export const KNOWN_GAPS = [
     },
     {
         case: "report:clientsFirstVisit",
-        metric: "^field:(original_milestone|first_visit_location_type|first_visit_pricing_option_ids|first_visit_pricing_option_names|default_payment_method)$",
+        metric: "^field:(original_milestone|first_visit_location_type|default_payment_method)$",
         note: "Not in the Partner API's reservations export.",
+    },
+    {
+        case: "report:reservationsAttendance",
+        metric: "^field:(booking_location|estimated_(gross|net|integration)_revenue.*)$",
+        note: "No booking channel in the Partner API, and its per-visit revenue estimates are always empty.",
+    },
+    {
+        case: "report:attendanceAnalysis",
+        metric: "^field:(estimated_net_revenue|first_timer_retention)$",
+        note: "Per-visit revenue estimates are always empty in the Partner API, and hosted's first_timer_retention rule is undocumented.",
+    },
+    {
+        case: "report:attendanceAnalysis",
+        metric: "^agg\\.(total_classes|total_available_spots)$",
+        note: "Hosted counts a few more classes (and their spots) than the Partner API's class list returns for the month; visits and bookings match.",
+    },
+    {
+        case: "report:clientVisitAverages",
+        metric: "^field:(total_gym_check_ins|avg_gym_check_ins_per_period|total_on_demand|avg_on_demand_per_period)$",
+        note: "Gym check-ins and on-demand views are not in the Partner API.",
+    },
+    {
+        case: "report:clientsLastVisit",
+        metric: "^field:(original_milestone|last_visit_location_type)$",
+        note: "Not in the Partner API's reservations export.",
+    },
+    {
+        case: "report:introOffersAll",
+        metric: "^field:(other_purchases|is_conversion_eligible|total_percent_converted)$",
+        note: "Hosted's conversion eligibility and per-row conversion fields are internal; introOfferConversion's percent_converted gives the rate.",
+    },
+    {
+        case: "report:(subscriptionsActive|subscriptionsAll|subscriptionsCancelled|subscriptionsToCancel|subscriptionsPaused)",
+        metric: "^field:(location_id|location_name)$",
+        note: "Partner API purchases carry no location.",
     },
     {
         case: "report:(clientSources|clientLifecycleStages)",

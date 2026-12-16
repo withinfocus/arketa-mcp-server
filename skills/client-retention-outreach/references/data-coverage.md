@@ -19,6 +19,8 @@ This server reads one studio's data through Arketa's public Partner API. That AP
 | Open invoices, decline codes            | Not in the API. Failed payments come from `salesFailedInvoicePayments`, dated by when the payment was created.                                                                              |
 | Refund dates and reasons                | Refunds are dated by the original payment.                                                                                                                                                  |
 | Card refunds                            | Refunds to the card aren't in the API. Refunds to account credit show as `credited` with `total_credited`, and don't reduce net sales. Say refund totals cover cash refunds only.           |
+| Booking channel                         | Whether a client booked on the website, the app or at the desk isn't in the API.                                                                                                            |
+| Gym check-ins, on-demand views          | Not in the API. Visit counts cover classes and appointments only.                                                                                                                           |
 | Segments, churn-risk scores             | Arketa's segments and studio retention rules aren't exposed. Use client tags (`find_clients_by_tag_or_segment`) and the rules `clients_at_risk` returns.                                    |
 
 ## Heuristics to name when they matter
@@ -27,6 +29,7 @@ This server reads one studio's data through Arketa's public Partner API. That AP
 - **Prices are list prices.** Membership and pack prices are the public list price, not what the client actually paid after discounts.
 - **Visits follow Arketa's rule.** At a studio that checks clients in, a visit is a check-in. At one that doesn't, a past booking that wasn't canceled counts too.
 - **Removed instructors** are named from past bookings. If no booking names them, they show as "Unknown instructor (id)".
+- **Fall-off rate is a ratio.** In `clientsLastVisit`, `fall_off_rate_percent` of -0.5 means half the client's usual monthly visits (as in Arketa), not -0.5%. It compares the last 30 days with the monthly average over the 6 months before.
 - **Tips** are payments whose category or name mentions a tip. Tips added on top of another purchase aren't split out, so tip totals can run low.
 
 ## Rules for every answer

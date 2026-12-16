@@ -36,13 +36,20 @@ import {
   withClientTags,
   clientTagFields,
   isCollectedRow,
+  bookingPricingOption,
+  classFields,
+  pricingOptionsByPurchase,
+  isSubscriptionType,
+  type HistoryVisit,
 } from './datasets.js';
 import {
   type DateRange,
   addDays,
+  addMonths,
   isoLocal,
   localDate,
   localDateTime,
+  localDayStart,
   localMidnightUtc,
   periodKey,
   resolveRange,
@@ -485,6 +492,7 @@ const salesReports: ReportDefinition[] = [
     coverageNotes: [
       "Source is the client record's created_source (widget_signup, app_signup, classpass, guest_reservation, waiver_signed, dashboard_add, ...), an undocumented Partner API field; clients without one are grouped as null.",
       'Revenue is successful payments from the start of the range until today. For the sales channel of each payment (online widget vs POS), use salesAll segmented by source.',
+      'total_subscriptions_bought counts the memberships these clients hold (free ones included) and subscription_revenue their membership payments; total_packages_bought and package_revenue count class pack payments, as in Arketa.',
     ],
     dateField: 'client_creation_date',
     defaultDays: 90,
@@ -494,26 +502,58 @@ const salesReports: ReportDefinition[] = [
       str('source'),
       num('total_revenue', true),
       num('clients', true),
+      num('total_subscriptions_bought', true),
+      num('subscription_revenue', true),
+      num('total_packages_bought', true),
+      num('package_revenue', true),
     ],
     aggregateFields: [
       { name: 'total_revenue', label: 'Total Revenue', isCurrency: true },
       { name: 'clients', label: 'Clients' },
+      { name: 'total_subscriptions_bought', label: 'Subscriptions Bought' },
+      {
+        name: 'subscription_revenue',
+        label: 'Subscription Revenue',
+        isCurrency: true,
+      },
+      { name: 'total_packages_bought', label: 'Packages Bought' },
+      { name: 'package_revenue', label: 'Package Revenue', isCurrency: true },
     ],
     segmentFields: [],
-    sources: ['GET /clients', 'GET /payments'],
+    sources: ['GET /clients', 'GET /payments', 'GET /purchases'],
     load: async ({ range, ctx }) => {
       const now = new Date();
-      const [clients, payments] = await Promise.all([
+      const [clients, payments, purchases] = await Promise.all([
         clientRows(ctx),
         paymentRows({ ...range, to: now > range.from ? now : range.to }, ctx),
+        purchaseRows(ctx, false),
       ]);
+      const add = (map: Map<string, number>, id: string, n: number) =>
+        map.set(id, (map.get(id) ?? 0) + n);
       const revenue = new Map<string, number>();
       const transactions = new Map<string, number>();
+      const subscriptionRevenue = new Map<string, number>();
+      const packages = new Map<string, number>();
+      const packageRevenue = new Map<string, number>();
       for (const p of successfulRows(payments.rows)) {
         const id = p['client_id'] as string | null;
         if (!id) continue;
-        revenue.set(id, (revenue.get(id) ?? 0) + (p['net_sales'] as number));
-        transactions.set(id, (transactions.get(id) ?? 0) + 1);
+        const net = p['net_sales'] as number;
+        add(revenue, id, net);
+        add(transactions, id, 1);
+        if (p['category_key'] === 'subscription') {
+          add(subscriptionRevenue, id, net);
+        } else if (p['category_key'] === 'classPack') {
+          add(packages, id, 1);
+          add(packageRevenue, id, net);
+        }
+      }
+      const subscriptions = new Map<string, number>();
+      for (const p of purchases.rows) {
+        const id = p['client_id'] as string | null;
+        if (id && isSubscriptionType(p['offering_type'] as string | null)) {
+          add(subscriptions, id, 1);
+        }
       }
       return {
         rows: clients.rows
@@ -524,13 +564,19 @@ const salesReports: ReportDefinition[] = [
             source: c['source'],
             revenue: roundMoney(revenue.get(c['client_id'] as string) ?? 0),
             transactions: transactions.get(c['client_id'] as string) ?? 0,
+            subscriptions: subscriptions.get(c['client_id'] as string) ?? 0,
+            subscription_revenue:
+              subscriptionRevenue.get(c['client_id'] as string) ?? 0,
+            packages: packages.get(c['client_id'] as string) ?? 0,
+            package_revenue: packageRevenue.get(c['client_id'] as string) ?? 0,
           })),
         truncated: clients.truncated || payments.truncated,
         notes: [],
       };
     },
-    transform: (rows) =>
+    transform: (rows, { ctx }) =>
       groupRows(rows, ['source'], (group) => ({
+        currency: ctx.currency,
         clients: group.length,
         paying_clients: group.filter((r) => (r['revenue'] as number) > 0)
           .length,
@@ -540,6 +586,23 @@ const salesReports: ReportDefinition[] = [
         ),
         total_revenue: roundMoney(
           group.reduce((sum, r) => sum + (r['revenue'] as number), 0),
+        ),
+        total_subscriptions_bought: group.reduce(
+          (sum, r) => sum + (r['subscriptions'] as number),
+          0,
+        ),
+        subscription_revenue: roundMoney(
+          group.reduce(
+            (sum, r) => sum + (r['subscription_revenue'] as number),
+            0,
+          ),
+        ),
+        total_packages_bought: group.reduce(
+          (sum, r) => sum + (r['packages'] as number),
+          0,
+        ),
+        package_revenue: roundMoney(
+          group.reduce((sum, r) => sum + (r['package_revenue'] as number), 0),
         ),
       })).sort(
         (a, b) =>
@@ -682,6 +745,20 @@ const reservationFilters = [
   str('payment_method'),
 ];
 
+const BOOKING_OPTIONS_NOTE =
+  "pricing_option_ids and pricing_option_names are the offering of the pack or membership the booking drew on (from GET /purchases; empty for drop-ins and staff adds), and guest_pass is true when its name marks a guest pass. booking_date and checked_in_date are studio-local days at midnight. service_type is the service's name.";
+
+/** Filters for the fields withBookingOptions adds. */
+const bookingOptionFilters = [
+  ts('booking_date'),
+  ts('checked_in_date'),
+  str('service_type'),
+  str('purchase_type'),
+  bool('guest_pass'),
+  arr('pricing_option_ids'),
+  arr('pricing_option_names'),
+];
+
 const PIVOTS: Record<string, string[]> = {
   'client_id, client_name, client_email': [
     'client_id',
@@ -719,6 +796,42 @@ function groupRows(
   });
 }
 
+/**
+ * Adds Arketa's booking_date and checked_in_date (studio-local days) and the
+ * pricing option each booking drew on, with guest_pass from its name.
+ */
+async function withBookingOptions(
+  set: RowSet,
+  ctx: StudioContext,
+): Promise<RowSet> {
+  const options = await pricingOptionsByPurchase();
+  const day = (value: unknown) =>
+    typeof value === 'string'
+      ? localDayStart(new Date(value), ctx.timezone)
+      : null;
+  return {
+    ...set,
+    rows: set.rows.map((r) => {
+      const option = bookingPricingOption(
+        {
+          purchase_id: r['purchase_id'] as string | null,
+          offering_id: r['offering_id'] as string | null,
+          package_name: r['package_name'] as string | null,
+        },
+        options,
+      );
+      return {
+        ...r,
+        booking_date: day(r['booked_at']),
+        checked_in_date: day(r['checked_in_at']),
+        guest_pass: isGuestPass(option?.name),
+        pricing_option_ids: option ? [option.offering_id] : [],
+        pricing_option_names: option?.name ? [option.name] : [],
+      };
+    }),
+  };
+}
+
 const reservationReports: ReportDefinition[] = [
   {
     id: 'reservationsAll',
@@ -736,7 +849,8 @@ const reservationReports: ReportDefinition[] = [
     synonyms: ['bookings', 'reservations', 'sign-ups'],
     coverageNotes: [
       ROSTER_NOTE,
-      'reservation_type, package_name, payment_method, booking_id, date_purchased, milestone, canceled_at, canceled_by, coupon_code, payment_id and location_address come from the reservations export, joined on booking id. Estimated revenue per booking is in the export but empty for every booking in testing; promo codes, guest passes and booking channel are not in the Partner API.',
+      'reservation_type, package_name, payment_method, booking_id, date_purchased, milestone, canceled_at, canceled_by, coupon_code, payment_id and location_address come from the reservations export, joined on booking id. Estimated revenue per booking is in the export but empty for every booking in testing; booking channel (booking_location) is not in the Partner API.',
+      BOOKING_OPTIONS_NOTE,
       `status is Arketa's status label (Checked In, No Show, Late Canceled, Canceled, Booked, Waitlisted), as in Arketa; status_label is the same, and status_code is the short form (checkedIn, booked, waitlisted, canceled), where a no-show is booked and a late cancel is canceled. ${VISIT_RULE}`,
       'class_time is in the studio timezone with its UTC offset (2026-11-01T09:00:00-05:00), as in Arketa; class_time_local is the same time without the offset.',
       INSTRUCTOR_NOTE,
@@ -744,7 +858,7 @@ const reservationReports: ReportDefinition[] = [
     dateField: 'class_time',
     defaultDays: 7,
     maxDays: 93,
-    filters: reservationFilters,
+    filters: [...reservationFilters, ...bookingOptionFilters],
     aggregateFields: [],
     segmentFields: [
       { name: 'status_label', label: 'Status' },
@@ -757,7 +871,10 @@ const reservationReports: ReportDefinition[] = [
     ],
     sources: ['GET /classes', 'GET /classes/{classId}/reservations'],
     load: async ({ range, ctx }) =>
-      withClientTags(await reservationRows(range, ctx), ctx),
+      withClientTags(
+        await withBookingOptions(await reservationRows(range, ctx), ctx),
+        ctx,
+      ),
   },
   {
     id: 'reservationsAttendance',
@@ -779,12 +896,15 @@ const reservationReports: ReportDefinition[] = [
       INSTRUCTOR_NOTE,
       VISIT_RULE,
       'Counts visits only, as Arketa does; canceled bookings and no-shows are in reservationsAll. Estimated revenue per visit is not reported: the Partner API leaves it empty.',
+      BOOKING_OPTIONS_NOTE,
+      'booking_location (Website, Dashboard, app) is not in the Partner API, so rows Arketa splits by it are merged here.',
     ],
     dateField: 'class_time',
     defaultDays: 30,
     maxDays: 93,
     filters: [
       ...reservationFilters,
+      ...bookingOptionFilters,
       num('reservation_count', true),
       num('visit_count', true),
     ],
@@ -798,19 +918,36 @@ const reservationReports: ReportDefinition[] = [
       { name: 'location_name', label: 'Location' },
       { name: 'experience_type', label: 'Experience Type' },
     ],
-    sources: ['GET /classes', 'GET /classes/{classId}/reservations'],
-    load: ({ range, ctx }) => reservationRows(range, ctx),
+    sources: [
+      'GET /classes',
+      'GET /classes/{classId}/reservations',
+      'GET /reservations',
+      'GET /purchases',
+    ],
+    load: async ({ range, ctx }) =>
+      withBookingOptions(await reservationRows(range, ctx), ctx),
     transform: (rows) =>
       groupRows(
         rows.filter((r) => r['is_visit']),
         [
           'class_date',
+          'booking_date',
+          'checked_in_date',
           'class_name',
+          'instructor_id',
           'instructor_name',
+          'location_id',
           'location_name',
+          'purchase_type',
           'experience_type',
+          'service_id',
+          'service_type',
           'reservation_type',
           'payment_method',
+          'guest_pass',
+          'pricing_option_ids',
+          'pricing_option_names',
+          'status',
         ],
         (group) => ({
           reservation_count: group.length,
@@ -937,6 +1074,7 @@ const reservationReports: ReportDefinition[] = [
       INSTRUCTOR_NOTE,
       VISIT_RULE,
       'reservation_type (subscription, pack, drop in, ...) and package_name come from the reservations export, joined on booking id; bookings made more than ARKETA_BOOKING_LOOKBACK_DAYS (default 90) before the class are left null.',
+      "total_available_spots is the summed capacity of the classes in each row (from each class's availability), utilization_rate is total_bookings over it and attended_utilization_rate is total_visits over it, as ratios. total_classes and total_available_spots include classes nobody booked; on the client pivot they cover only that client's classes. location_id and location_name are lists. Estimated revenue and first_timer_retention are not in the Partner API.",
     ],
     dateField: 'class_time',
     defaultDays: 30,
@@ -952,6 +1090,7 @@ const reservationReports: ReportDefinition[] = [
       { name: 'total_clients', label: 'Clients' },
       { name: 'total_classes', label: 'Classes' },
       { name: 'total_bookings', label: 'Bookings' },
+      { name: 'total_available_spots', label: 'Available Spots' },
     ],
     segmentFields: [],
     parameters: [
@@ -965,10 +1104,32 @@ const reservationReports: ReportDefinition[] = [
     sources: [
       'GET /classes',
       'GET /classes/{classId}/reservations',
+      'GET /classes/{classId}/availability',
       'GET /clients (emails for the client pivot)',
     ],
     load: async ({ range, ctx, params }) => {
       const set = await reservationRows(range, ctx);
+      const availability = await getAvailabilities(
+        set.classes.map((c) => c.id),
+      );
+      for (const row of set.rows) {
+        row['class_capacity'] =
+          availability.get(row['class_id'] as string)?.capacity ?? null;
+      }
+      // Classes nobody booked still count toward classes and spots, as in
+      // Arketa: each gets one row that is not a booking.
+      const booked = new Set(set.rows.map((r) => r['class_id']));
+      for (const c of set.classes) {
+        if (booked.has(c.id)) continue;
+        set.rows.push({
+          ...classFields(c, ctx),
+          class_capacity: availability.get(c.id)?.capacity ?? null,
+          client_id: null,
+          status_label: null,
+          is_visit: false,
+          unbooked_class: true,
+        });
+      }
       if (String(params['pivotField'] ?? '').startsWith('client_id')) {
         const { clients } = await clientIndex();
         for (const row of set.rows) {
@@ -979,7 +1140,7 @@ const reservationReports: ReportDefinition[] = [
       }
       return set;
     },
-    transform: (rows, { params }) => {
+    transform: (rows, { params, ctx }) => {
       const pivot =
         PIVOTS[String(params['pivotField'])] ?? PIVOTS['class_name']!;
       const visits = rows.filter((r) => r['is_visit']);
@@ -996,15 +1157,48 @@ const reservationReports: ReportDefinition[] = [
         const key = JSON.stringify(pivot.map((k) => r[k] ?? null));
         booked.set(key, (booked.get(key) ?? 0) + 1);
       }
+      // Every class (booked or not) and its capacity, per pivot value.
+      const classCapacity = new Map<string, Map<unknown, unknown>>();
+      for (const r of rows) {
+        const key = JSON.stringify(pivot.map((k) => r[k] ?? null));
+        const map = classCapacity.get(key) ?? new Map<unknown, unknown>();
+        map.set(r['class_id'], r['class_capacity']);
+        classCapacity.set(key, map);
+      }
       return groupRows(visits, pivot, (group, first) => {
-        const classes = new Set(group.map((r) => r['class_id']));
+        const key = JSON.stringify(pivot.map((k) => first[k] ?? null));
+        const classes = classCapacity.get(key) ?? new Map<unknown, unknown>();
+        const capacities = [...classes.values()].filter(
+          (c): c is number => typeof c === 'number',
+        );
+        const spots = capacities.length
+          ? capacities.reduce((sum, c) => sum + c, 0)
+          : null;
+        const bookings = booked.get(key) ?? 0;
+        const distinct = (field: string) => [
+          ...new Set(
+            group
+              .map((r) => r[field])
+              .filter((v) => v !== null && v !== undefined),
+          ),
+        ];
         return {
+          currency: ctx.currency,
+          location_id: distinct('location_id'),
+          location_name: distinct('location_name'),
           total_visits: group.length,
-          total_bookings:
-            booked.get(JSON.stringify(pivot.map((k) => first[k] ?? null))) ?? 0,
+          total_bookings: bookings,
+          total_available_spots: spots,
+          utilization_rate: spots ? roundMoney(bookings / spots, 4) : null,
+          attended_utilization_rate: spots
+            ? roundMoney(group.length / spots, 4)
+            : null,
           total_clients: new Set(group.map((r) => r['client_id'])).size,
           total_classes: classes.size,
-          avg_attendance_per_class: roundMoney(group.length / classes.size, 1),
+          avg_attendance_per_class: roundMoney(
+            group.length / Math.max(classes.size, 1),
+            1,
+          ),
           percent_of_total_visits: roundMoney((group.length / total) * 100, 1),
         };
       }).sort(
@@ -1035,6 +1229,25 @@ function currentPurchaseByClient(rows: Row[]): Map<string, Row> {
   return best;
 }
 
+/** Each client's active membership (the oldest, when they hold several). */
+function activeSubscriptionByClient(rows: Row[]): Map<string, Row> {
+  const best = new Map<string, Row>();
+  for (const row of rows) {
+    const id = row['client_id'] as string | null;
+    if (!id || !isSubscriptionType(row['offering_type'] as string | null))
+      continue;
+    if (String(row['subscription_status']).toLowerCase() !== 'active') continue;
+    const current = best.get(id);
+    if (
+      !current ||
+      String(row['purchase_date'] ?? '') <
+        String(current['purchase_date'] ?? '')
+    )
+      best.set(id, row);
+  }
+  return best;
+}
+
 const subscriptionFilters = [
   ts('purchase_date'),
   ts('renewal_date'),
@@ -1061,7 +1274,7 @@ const subscriptionSegments = [
   { name: 'interval', label: 'Interval' },
 ];
 const SUB_NOTE =
-  'price, cancellation_date, subscription_cancel_at, pause dates and has_payment_method are undocumented Partner API fields, null when Arketa omits them. Contract terms are not available, and price is per billing period, not necessarily monthly. The hosted names id and subscription_id (purchase_id), subscription_created_date (purchase_date) and next_renewal_date (renewal_date) are accepted as aliases. is_intro_offer is recognized by name.';
+  'price, cancellation_date, subscription_cancel_at, pause dates and has_payment_method are undocumented Partner API fields, null when Arketa omits them. Contract terms are not available, and price is per billing period, not necessarily monthly. The hosted names id and subscription_id (purchase_id), subscription_created_date (purchase_date) and next_renewal_date (renewal_date) are accepted as aliases. is_intro_offer is recognized by name. phone_number is from the client record; purchases carry no location, so location_id and location_name are not reported.';
 
 const INTERVAL_NOTE =
   "interval (e.g. '1 month', '3 week', '1 year') is derived: the Partner API has no billing cadence, so it is the typical gap between the client's charges for the plan over the last 400 days, snapped to Arketa's labels. It matched Arketa on every membership with two or more charges in testing, and is null for free plans, memberships in their first period and charges billed to a family member's account.";
@@ -1331,6 +1544,7 @@ const clientReports: ReportDefinition[] = [
       "A first visit is the client's checked-in booking with Arketa's visit milestone 1 (an undocumented export field), which matched Arketa's own list exactly in testing.",
       'Read from the reservations export over the studio history (ARKETA_HISTORY_START, else the oldest client record).',
       "total_spend, total_payments, first_payment and last_payment are each client's successful payments over their whole history, to today. last_visit is the client's latest visit since the first, by Arketa's visit rule.",
+      'first_visit_offering_id and first_visit_offering_name are the pack or membership the first visit drew on (from GET /purchases); null for drop-ins and staff adds.',
       "Arketa's field names name, email and creation_date are accepted as aliases of client_name, client_email and first_visit_date. first_visit_date is in the studio timezone with its UTC offset, as in Arketa.",
     ],
     fieldAliases: {
@@ -1347,6 +1561,8 @@ const clientReports: ReportDefinition[] = [
       str('client_id'),
       str('first_visit_type'),
       str('first_visit_class'),
+      str('first_visit_offering_id'),
+      str('first_visit_offering_name'),
       num('number_of_visits_since_first_visit'),
     ],
     aggregateFields: [
@@ -1361,11 +1577,12 @@ const clientReports: ReportDefinition[] = [
     sources: ['GET /reservations', 'GET /clients'],
     load: async ({ range, ctx }) => {
       const now = new Date();
-      const [first, later, index, payments] = await Promise.all([
+      const [first, later, index, payments, options] = await Promise.all([
         bookingHistory(range.from, range.to < now ? range.to : now, 'lifetime'),
         visitHistory(range.from, now, 'lifetime'),
         clientIndex(),
         historyStart().then((from) => paymentsBetween(from, now)),
+        pricingOptionsByPurchase(),
       ]);
       const spend = new Map<
         string,
@@ -1408,6 +1625,7 @@ const clientReports: ReportDefinition[] = [
         if (r.milestone !== 1 || rosterStatus(r) !== 'checkedIn') continue;
         seen.add(r.client_id);
         const client = index.clients.get(r.client_id);
+        const option = bookingPricingOption(r, options);
         rows.push({
           client_id: r.client_id,
           client_name: client ? clientName(client) : null,
@@ -1421,6 +1639,10 @@ const clientReports: ReportDefinition[] = [
           first_visit_type: r.reservation_type ?? null,
           first_visit_class: r.class_name ?? null,
           first_visit_package: r.package_name ?? null,
+          first_visit_offering_id: option?.offering_id ?? null,
+          first_visit_offering_name: option?.name ?? null,
+          first_visit_pricing_option_ids: option ? [option.offering_id] : [],
+          first_visit_pricing_option_names: option?.name ? [option.name] : [],
           number_of_visits_since_first_visit: Math.max(
             (visitsAfter.get(r.client_id) ?? 1) - 1,
             0,
@@ -1471,15 +1693,24 @@ const clientReports: ReportDefinition[] = [
     ],
     coverageNotes: [
       'Lifetime visits from the reservations export over the studio history (ARKETA_HISTORY_START, else the oldest client record).',
+      "visits_last_30_days counts from the studio's midnight 30 days ago. monthly_avg_6mo is the visits in the 6 calendar months before that, divided by 6. fall_off_rate_percent is (visits_last_30_days - monthly_avg_6mo) / monthly_avg_6mo as a ratio (-0.5 means half the usual), as in Arketa; null with no visits in those 6 months.",
+      "last_visit_type and location_name are the last visit's reservation type and location. offering_id is the client's active membership offering (null without one); current_offering is their latest pack or membership. email is accepted as an alias of client_email. original_milestone and last_visit_location_type are not in the Partner API.",
       VISIT_RULE,
     ],
+    fieldAliases: { email: 'client_email' },
     dateField: 'last_visit_date',
     filters: [
       ts('last_visit_date'),
       str('client_id'),
       num('days_since_last_visit'),
       num('total_reservations'),
+      num('milestone'),
       num('visits_last_30_days'),
+      num('monthly_avg_6mo'),
+      num('fall_off_rate_percent'),
+      str('last_visit_type'),
+      str('location_id'),
+      str('offering_id'),
       num('credits_remaining'),
       str('subscription_status'),
       str('offering_type'),
@@ -1496,6 +1727,7 @@ const clientReports: ReportDefinition[] = [
     sources: ['GET /reservations', 'GET /purchases', 'GET /clients'],
     load: async ({ ctx }) => {
       const now = new Date();
+      const tz = ctx.timezone;
       const start = await historyStart();
       const [history, purchases, index] = await Promise.all([
         visitHistory(start, now, 'lifetime'),
@@ -1503,29 +1735,64 @@ const clientReports: ReportDefinition[] = [
         clientIndex(),
       ]);
       const current = currentPurchaseByClient(purchases.rows);
-      const byClient = new Map<string, Date[]>();
+      const membership = activeSubscriptionByClient(purchases.rows);
+      const byClient = new Map<string, HistoryVisit[]>();
       for (const v of history.visits) {
         const list = byClient.get(v.client_id);
-        if (list) list.push(v.class_time);
-        else byClient.set(v.client_id, [v.class_time]);
+        if (list) list.push(v);
+        else byClient.set(v.client_id, [v]);
       }
-      const monthAgo = now.getTime() - 30 * DAY_MS;
-      const rows = [...byClient.entries()].map(([clientId, times]) => {
-        const last = new Date(Math.max(...times.map((t) => t.getTime())));
+      const locationIds = new Map(
+        [...ctx.locationNames].map(([id, name]) => [name, id]),
+      );
+      // As in Arketa: the last 30 days start at the studio's midnight 30 days
+      // ago, and the monthly average covers the 6 calendar months before that.
+      const monthStartDay = localDate(
+        new Date(now.getTime() - 30 * DAY_MS),
+        tz,
+      );
+      const monthStart = localMidnightUtc(monthStartDay, tz).getTime();
+      const sixMonthsStart = localMidnightUtc(
+        addMonths(monthStartDay, -6),
+        tz,
+      ).getTime();
+      const rows = [...byClient.entries()].map(([clientId, visits]) => {
+        const lastVisit = visits.reduce((a, b) =>
+          b.class_time > a.class_time ? b : a,
+        );
+        const last = lastVisit.class_time;
+        const times = visits.map((v) => v.class_time.getTime());
+        const recent = times.filter((t) => t >= monthStart).length;
+        const monthlyAvg = roundMoney(
+          times.filter((t) => t >= sixMonthsStart && t < monthStart).length / 6,
+          2,
+        );
         const client = index.clients.get(clientId);
         const purchase = current.get(clientId);
         return {
           client_id: clientId,
           client_name: client ? clientName(client) : null,
           client_email: client?.email ?? null,
-          total_reservations: times.length,
-          visits_last_30_days: times.filter((t) => t.getTime() >= monthAgo)
-            .length,
+          total_reservations: visits.length,
+          // Arketa's milestone: the lifetime visit count as of the last visit.
+          milestone: lastVisit.milestone ?? visits.length,
+          visits_last_30_days: recent,
+          monthly_avg_6mo: monthlyAvg,
+          // A ratio despite the name, as in Arketa: -0.5 is half the usual.
+          fall_off_rate_percent: monthlyAvg
+            ? roundMoney((recent - monthlyAvg) / monthlyAvg, 2)
+            : null,
           last_visit_date: last.toISOString(),
-          last_visit_local: localDate(last, ctx.timezone),
+          last_visit_local: localDate(last, tz),
+          last_visit_type: lastVisit.reservation_type,
+          location_id: lastVisit.location_name
+            ? (locationIds.get(lastVisit.location_name) ?? null)
+            : null,
+          location_name: lastVisit.location_name,
           days_since_last_visit: Math.floor(
             (now.getTime() - last.getTime()) / DAY_MS,
           ),
+          offering_id: membership.get(clientId)?.['offering_id'] ?? null,
           current_offering: purchase?.['product_name'] ?? null,
           offering_type: purchase?.['offering_type'] ?? null,
           subscription_status: purchase?.['subscription_status'] ?? null,
@@ -1557,7 +1824,7 @@ const clientReports: ReportDefinition[] = [
     ],
     synonyms: ['visit frequency', 'engagement', 'average attendance'],
     coverageNotes: [
-      'periods_count is the number of calendar weeks (Monday start) or months the range touches, as in Arketa. Gym check-ins and on-demand views are not in the Partner API.',
+      'periods_count is the number of calendar weeks (Monday start) or months the range touches, as in Arketa. min_start_time and max_start_time are the studio-local days of the first and last visit in the range. Gym check-ins and on-demand views (total_gym_check_ins, total_on_demand and their averages) are not in the Partner API.',
       VISIT_RULE,
     ],
     dateField: 'last_visit_in_range',
@@ -1635,6 +1902,14 @@ const clientReports: ReportDefinition[] = [
           periods_count: count,
           first_visit_in_range: new Date(Math.min(...times)).toISOString(),
           last_visit_in_range: new Date(Math.max(...times)).toISOString(),
+          // Arketa's min/max_start_time: the studio-local days of the first
+          // and last visit, at midnight.
+          min_start_time: visits.length
+            ? localDayStart(new Date(Math.min(...times)), ctx.timezone)
+            : null,
+          max_start_time: visits.length
+            ? localDayStart(new Date(Math.max(...times)), ctx.timezone)
+            : null,
           total_visits: visits.length,
           avg_visits_per_period: roundMoney(visits.length / count, 2),
           total_group_classes: classes,
@@ -1951,6 +2226,9 @@ const packageReports: ReportDefinition[] = [
 const INTRO_NOTE =
   'Intro offers are purchases whose name looks like one (intro, first-timer, new student, trial, "21 Days for $49"); the Partner API does not flag them. Converted means the client later bought a membership or pack that is not an intro offer or guest pass.';
 
+/** How far from an intro purchase its charge may be. */
+const INTRO_CHARGE_WINDOW_MS = 10 * 60_000;
+
 async function introRows(ctx: StudioContext): Promise<RowSet> {
   const now = new Date();
   const [purchases, start] = await Promise.all([
@@ -1959,6 +2237,28 @@ async function introRows(ctx: StudioContext): Promise<RowSet> {
   ]);
   const intros = purchases.rows.filter((r) =>
     isIntroOffer(r['product_name'] as string),
+  );
+  // The charge for each intro offer: the client's payment closest to the
+  // purchase, within a few minutes of it. Payments carry the offering's
+  // current name, not the purchase's, so they are matched by time.
+  const payments = await paymentsBetween(start, now);
+  const chargesByClient = new Map<string, typeof payments.records>();
+  for (const p of payments.records) {
+    const id = p.client?.id;
+    if (!id || !p.created_at) continue;
+    chargesByClient.set(id, [...(chargesByClient.get(id) ?? []), p]);
+  }
+  const chargeFor = (clientId: unknown, at: string) => {
+    const target = Date.parse(at);
+    if (Number.isNaN(target)) return undefined;
+    const gap = (p: { created_at?: string | null | undefined }) =>
+      Math.abs(Date.parse(p.created_at!) - target);
+    return (chargesByClient.get(clientId as string) ?? [])
+      .filter((p) => gap(p) <= INTRO_CHARGE_WINDOW_MS)
+      .sort((a, b) => gap(a) - gap(b))[0];
+  };
+  const locationIds = new Map(
+    [...ctx.locationNames].map(([id, name]) => [name, id]),
   );
   const { bookings, truncated } = await bookingHistory(start, now, 'lifetime');
   const bookingsByPurchase = new Map<string, number>();
@@ -1986,6 +2286,7 @@ async function introRows(ctx: StudioContext): Promise<RowSet> {
   const rows = intros.map((r) => {
     const started = String(r['purchase_date'] ?? '');
     const next = laterPaid(r['client_id'], started);
+    const charge = chargeFor(r['client_id'], started);
     const end = r['end_date'] as string | null;
     return {
       purchase_id: r['purchase_id'],
@@ -1995,7 +2296,13 @@ async function introRows(ctx: StudioContext): Promise<RowSet> {
       offering_id: r['offering_id'],
       offering_name: r['product_name'],
       amount: r['price'],
+      currency: ctx.currency,
       created_at: r['purchase_date'],
+      activation_date: r['purchase_date'],
+      payment_status: charge?.status ?? null,
+      location_id: charge?.location_name
+        ? (locationIds.get(charge.location_name) ?? null)
+        : null,
       created_month: started
         ? periodKey(localDate(new Date(started), ctx.timezone), 'month')
         : null,
@@ -2021,6 +2328,8 @@ const introFilters = [
   bool('intro_offer_converted'),
   bool('is_in_intro_offer'),
   num('total_booking_count'),
+  str('payment_status'),
+  str('location_id'),
 ];
 
 const introReports: ReportDefinition[] = [
@@ -2040,7 +2349,8 @@ const introReports: ReportDefinition[] = [
     synonyms: ['intro offers', 'new student special', 'trial'],
     coverageNotes: [
       INTRO_NOTE,
-      "total_booking_count counts bookings over the offer's real length (21 days for a 21-day offer); Arketa counts a 7-day window, so it is higher here. Arketa's total_percent_converted is not reported: use introOfferConversion's conversion_rate.",
+      "total_booking_count counts bookings over the offer's real length (21 days for a 21-day offer); Arketa counts a 7-day window, so it is higher here, and Arketa's expires_at is 7 days after purchase where this is the purchase's own end date.",
+      "activation_date is the purchase date (Arketa's matched it in testing). payment_status and location_id come from the client's charge within 10 minutes of the purchase; null for free offers. other_purchases, is_conversion_eligible and total_percent_converted are not in the Partner API: use introOfferConversion's percent_converted.",
     ],
     dateField: 'created_at',
     defaultDays: 30,
@@ -2063,38 +2373,52 @@ const introReports: ReportDefinition[] = [
     title: 'Intro offer conversion',
     domain: 'Intro Offers',
     description:
-      'Per month: intro offers started and how many converted to a membership or pack.',
-    whenToUse: 'Intro conversion rate over time.',
-    grain: 'One row per month an intro offer started.',
+      'Per intro offer: units sold, sales and how many clients converted to a membership or pack.',
+    whenToUse:
+      'Intro conversion rate by offer. For the clients behind it, use introOffersAll.',
+    grain: 'One row per intro offer (pricing option) sold in the range.',
     exampleQuestions: ['What is our intro offer conversion rate?'],
-    synonyms: ['conversion', 'intro conversion'],
+    synonyms: ['conversion', 'intro conversion', 'trial conversion'],
     coverageNotes: [
       INTRO_NOTE,
-      'Recent months convert further as clients finish their intro offer.',
+      'Recent sales convert further as clients finish their intro offer. percent_converted is a percentage (0 to 100). intro_offer_purchase_date is accepted as an alias of created_at.',
     ],
+    fieldAliases: { intro_offer_purchase_date: 'created_at' },
     dateField: 'created_at',
     defaultDays: 365,
     maxDays: 1095,
-    filters: [...introFilters, num('conversion_rate', true)],
+    filters: [
+      ...introFilters,
+      str('offering_id'),
+      num('total_sales', true),
+      num('units_sold', true),
+      num('converted', true),
+      num('percent_converted', true),
+    ],
     aggregateFields: [
-      { name: 'intro_offers', label: 'Intro Offers' },
+      { name: 'total_sales', label: 'Total Sales', isCurrency: true },
+      { name: 'units_sold', label: 'Units Sold' },
       { name: 'converted', label: 'Converted' },
     ],
-    segmentFields: [],
-    sources: ['GET /purchases', 'GET /reservations'],
+    segmentFields: [{ name: 'offering_name', label: 'Pricing Option' }],
+    sources: ['GET /purchases', 'GET /reservations', 'GET /payments'],
     load: ({ ctx }) => introRows(ctx),
-    transform: (rows) =>
-      groupRows(rows, ['created_month'], (group) => {
+    transform: (rows, { ctx }) =>
+      groupRows(rows, ['offering_id', 'offering_name'], (group) => {
         const converted = group.filter(
           (r) => r['intro_offer_converted'],
         ).length;
         return {
-          intro_offers: group.length,
+          currency: ctx.currency,
+          total_sales: roundMoney(
+            group.reduce((sum, r) => sum + Number(r['amount'] ?? 0), 0),
+          ),
+          units_sold: group.length,
           converted,
-          conversion_rate: roundMoney((converted / group.length) * 100, 1),
+          percent_converted: roundMoney((converted / group.length) * 100, 1),
         };
-      }).sort((a, b) =>
-        String(b['created_month']).localeCompare(String(a['created_month'])),
+      }).sort(
+        (a, b) => (b['units_sold'] as number) - (a['units_sold'] as number),
       ),
   },
 ];

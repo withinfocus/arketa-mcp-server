@@ -85,6 +85,11 @@ export function isoLocal(date: Date, tz: string): string {
 }
 
 /** English weekday name of `date` in `tz`. */
+/** The studio-local day of `date`, at midnight, with its UTC offset. */
+export function localDayStart(date: Date, tz: string): string {
+  return isoLocal(localMidnightUtc(localDate(date, tz), tz), tz);
+}
+
 export function localWeekday(date: Date, tz: string): string {
   return new Intl.DateTimeFormat('en-US', {
     timeZone: tz,

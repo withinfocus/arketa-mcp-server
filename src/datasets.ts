@@ -502,6 +502,10 @@ export function classFields(
       : null,
     room_id: c.room_id ?? null,
     service_id: c.service_id ?? null,
+    // Arketa's service_type is the service's name.
+    service_type: c.service_id
+      ? (ctx.serviceById.get(c.service_id)?.name ?? null)
+      : null,
     experience_type: c.experience_type ?? null,
     class_canceled: c.canceled,
   };
@@ -571,6 +575,7 @@ export interface HistoryVisit {
   purchase_id: string | null;
   reservation_type: string | null;
   package_name: string | null;
+  location_name: string | null;
   /** The client's lifetime visit number at this booking, when Arketa sends it. */
   milestone: number | null;
 }
@@ -628,6 +633,7 @@ export async function visitHistory(
       purchase_id: r.purchase_id ?? null,
       reservation_type: r.reservation_type ?? null,
       package_name: r.package_name ?? null,
+      location_name: r.location_name ?? null,
       milestone: r.milestone ?? null,
     });
   }
@@ -661,6 +667,7 @@ function purchaseFields(
     client_id: p.client_id ?? null,
     client_name: client ? clientName(client) : null,
     client_email: client?.email ?? p.client_email ?? null,
+    phone_number: client?.phone ?? client?.phone_number ?? null,
     product_name: p.name ?? null,
     offering_id: p.offering_id ?? null,
     offering_type: p.type ?? null,
@@ -850,6 +857,52 @@ export async function purchaseRows(
 }
 
 export { isSubscriptionType };
+
+export interface PricingOption {
+  offering_id: string;
+  name: string | null;
+}
+
+/** Every purchase's pricing option (offering id and name), by purchase id. */
+export async function pricingOptionsByPurchase(): Promise<
+  Map<string, PricingOption>
+> {
+  const { records } = await allPurchases();
+  return new Map(
+    records
+      .filter((p) => p.offering_id)
+      .map((p) => [
+        p.id,
+        { offering_id: p.offering_id!, name: p.name ?? null },
+      ]),
+  );
+}
+
+/**
+ * The pricing option a booking was paid with: the export's own offering, else
+ * the offering of the purchase it drew on. Null for drop-ins and staff adds.
+ */
+export function bookingPricingOption(
+  booking: {
+    purchase_id?: string | null | undefined;
+    offering_id?: string | null | undefined;
+    package_name?: string | null | undefined;
+  },
+  options: Map<string, PricingOption>,
+): PricingOption | null {
+  if (booking.offering_id) {
+    return {
+      offering_id: booking.offering_id,
+      name:
+        booking.package_name ??
+        (booking.purchase_id ? options.get(booking.purchase_id)?.name : null) ??
+        null,
+    };
+  }
+  return booking.purchase_id
+    ? (options.get(booking.purchase_id) ?? null)
+    : null;
+}
 
 /** Arketa's display names for how a client was created. */
 const SOURCE_LABELS: Record<string, string> = {
