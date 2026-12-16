@@ -25,7 +25,10 @@ Set `ARKETA_REPORTING_MCP_URL` to point at a different hosted endpoint, and `PAR
 
 - Tools: it checks hosted tools against local ones. A hosted tool that's missing locally and isn't marked `"mirrored": "no"` in `reference/reporting-mcp-tools.json` is reported as new.
 - Reports: it runs every report in either catalog (hosted `list_reports` plus local) for the month and compares the row count and each aggregate total. Snapshot reports that reject a date range run without one.
-- Row fields: from each report's first row it records the field names (never the values) as `field:<name>` metrics. A field hosted has and this server lacks is a difference, so a query written for hosted that would break here shows up. Names this server accepts as aliases (`fieldAliases` in `describe_report`) count as present. Fields only this server has are extras. Fields are skipped when either side returned no rows.
+- Row fields: from each report's first row it records the field names (never the values) as `field:<name>` metrics.
+  - A field hosted has and this server lacks is a difference, so a query written for hosted that would break here shows up.
+  - Names this server accepts as aliases (`fieldAliases` in `describe_report`) count as present. Fields only this server has are extras.
+  - Fields are skipped when either side returned no rows.
 - Answer tools:
   - `studio_kpis` and `sales_summary` for the last month.
   - `clients_at_risk`, once per reason, comparing counts and client id sets.

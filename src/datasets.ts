@@ -106,6 +106,7 @@ export function rosterStatus(entry: {
   if (/attend|checked/.test(s)) return 'checkedIn';
   // An explicit booked status wins over a stray checked_in flag: Arketa
   // reports those bookings as no-shows.
+  // cspell:ignore reserv
   if (/book|confirm|reserv/.test(s)) return 'booked';
   if (entry.checked_in || entry.checked_in_at) return 'checkedIn';
   return 'booked';
