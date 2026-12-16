@@ -14,6 +14,7 @@ import {
   categoryLabel,
   classFields,
   clientName,
+  clientTagFields,
   clientRows,
   creditsLeft,
   isFailedPayment,
@@ -24,14 +25,19 @@ import {
   isSuccessfulPayment,
   isUnlimitedCredits,
   isVisit,
+  instructorName,
+  intervalFromCharges,
+  learnInstructorNames,
   lower,
   maxRosterClasses,
   paymentRows,
+  paymentStatus,
   purchasePrice,
   purchaseRows,
   reservationRows,
   rosterStatus,
   sourceLabel,
+  splitRefund,
   statusLabel,
   studioChecksIn,
   subscriptionRows,
@@ -55,6 +61,7 @@ describe('Dataset helpers', () => {
       ['Paid', true],
       ['complete', true],
       ['captured', true],
+      ['credited', true],
       ['refunded', false],
       ['succeeded_refunded', false],
       ['requires_payment_method', false],
@@ -72,6 +79,130 @@ describe('Dataset helpers', () => {
       [undefined, false],
     ])('isFailedPayment(%p) is %p', (status, expected) => {
       expect(isFailedPayment(status)).toBe(expected);
+    });
+
+    it.each([
+      // Stripe: amount_refunded is account credit.
+      ['stripe', 'succeeded', 25, { refunded: 0, credited: 25 }],
+      ['Stripe', 'succeeded', 0, { refunded: 0, credited: 0 }],
+      // A status that says refunded is believed.
+      ['stripe', 'refunded', 25, { refunded: 25, credited: 0 }],
+      // Cash and other payments: a real refund.
+      ['cash', 'succeeded', 4, { refunded: 4, credited: 0 }],
+      [null, 'succeeded', 10, { refunded: 10, credited: 0 }],
+    ])('splitRefund(%p, %p, %p) is %p', (type, status, amount, expected) => {
+      expect(splitRefund(type, status, amount)).toEqual(expected);
+    });
+
+    it.each([
+      ['succeeded', 25, 0, 25, 'credited'],
+      ['succeeded', 25, 25, 0, 'refunded'],
+      ['succeeded', 25, 10, 0, 'partially_refunded'],
+      ['succeeded', 25, 0, 0, 'succeeded'],
+      // A failed payment is never credited.
+      ['requires_payment_method', 25, 0, 25, 'requires_payment_method'],
+      [null, 25, 0, 0, null],
+    ])(
+      'paymentStatus(%p, %p, refunded %p, credited %p) is %p',
+      (raw, amount, refunded, credited, expected) => {
+        expect(paymentStatus(raw, amount, refunded, credited)).toBe(expected);
+      },
+    );
+  });
+
+  describe('instructor names', () => {
+    const names = {
+      instructorNames: new Map([['ins_1', 'Jordan Placeholder']]),
+    };
+    const ctx = names as unknown as Parameters<typeof instructorName>[1];
+
+    it('should prefer the instructor list, then learned names, then a label', () => {
+      const learned = new Map([['ins_gone', 'Former Teacher']]);
+      expect(instructorName('ins_1', ctx, learned)).toBe('Jordan Placeholder');
+      expect(instructorName('ins_gone', ctx, learned)).toBe('Former Teacher');
+      expect(instructorName('ins_x', ctx)).toBe('Unknown instructor (ins_x)');
+    });
+
+    it('should learn names only for single-instructor classes missing from the list', () => {
+      const cls = (id: string, instructor_ids: string[]) => ({
+        id,
+        name: 'Flow',
+        starts_at: '2026-01-01T12:00:00Z',
+        duration_minutes: 60,
+        canceled: false,
+        instructor_ids,
+      });
+      const booking = (class_id: string, instructor_name: string | null) => ({
+        reservation_id: `r_${class_id}`,
+        class_id,
+        instructor_name,
+      });
+      const learned = learnInstructorNames(
+        [
+          cls('c1', ['ins_gone']),
+          cls('c2', ['ins_1']),
+          cls('c3', ['ins_a', 'ins_b']),
+          cls('c4', ['ins_blank']),
+        ],
+        [
+          booking('c1', 'Former Teacher'),
+          booking('c2', 'Someone Else'),
+          booking('c3', 'Pair Of Teachers'),
+          booking('c4', null),
+          booking('c_missing', 'Nobody'),
+        ],
+        ctx,
+      );
+      expect([...learned]).toEqual([['ins_gone', 'Former Teacher']]);
+    });
+  });
+
+  describe('client tags', () => {
+    it('should resolve tag ids and names against the studio tag list', () => {
+      const ctx = {
+        tags: [
+          { id: 'tag_vip', name: 'VIP' },
+          { id: 'tag_new', name: 'New' },
+        ],
+        tagNames: new Map([
+          ['tag_vip', 'VIP'],
+          ['tag_new', 'New'],
+        ]),
+      } as unknown as Parameters<typeof clientTagFields>[1];
+      expect(
+        clientTagFields({ tags: ['tag_vip', 'new', 'Unlisted'] }, ctx),
+      ).toEqual({
+        tag_ids: ['tag_vip', 'tag_new'],
+        tags: ['VIP', 'new', 'Unlisted'],
+      });
+      expect(clientTagFields(undefined, ctx)).toEqual({
+        tag_ids: [],
+        tags: [],
+      });
+    });
+  });
+
+  describe('billing interval', () => {
+    const days = (...offsets: number[]) =>
+      offsets.map((d) => new Date(Date.UTC(2026, 0, 1) + d * DAY));
+
+    it.each([
+      [days(0, 31, 59, 90), '1 month'],
+      // February's 28 days still reads as monthly.
+      [days(0, 28), '1 month'],
+      [days(0, 21, 42), '3 week'],
+      [days(0, 7, 14), '1 week'],
+      [days(0, 91, 182), '3 month'],
+      [days(0, 182), '6 month'],
+      [days(0, 365), '1 year'],
+      // Retries a day apart are ignored.
+      [days(0, 1, 31, 32), '1 month'],
+      // One charge, or a gap that fits no interval, gives null.
+      [days(0), null],
+      [days(0, 45), null],
+      [[], null],
+    ])('intervalFromCharges(%p) is %p', (times, expected) => {
+      expect(intervalFromCharges(times)).toBe(expected);
     });
   });
 
@@ -315,13 +446,23 @@ describe('Row builders over the mock Partner API', () => {
       'pay_12',
     ]);
     const refund = rows.find((r) => r['payment_id'] === 'pay_08')!;
+    // A Stripe payment's amount_refunded is account credit, not a refund.
     expect(refund).toMatchObject({
+      status: 'credited',
+      raw_status: 'succeeded',
       total_amount: 150,
-      total_refunded: 50,
-      net_sales: 100,
+      total_refunded: 0,
+      total_credited: 50,
+      is_credited: true,
+      net_sales: 150,
       currency: 'USD',
       category_key: 'subscription',
-      category: 'Subscription',
+      // As in Arketa: category holds the keys, normalized_category the label.
+      category: ['subscription'],
+      normalized_category: 'Subscription',
+      payment_type: 'card',
+      raw_payment_type: 'stripe',
+      location_id: 'loc_main',
       pricing_option: 'Unlimited Monthly',
       client_id: 'cli_converted',
       client_name: 'Jules Sample',
@@ -331,6 +472,15 @@ describe('Row builders over the mock Partner API', () => {
     expect(refund['creation_date_local']).toMatch(
       /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
     );
+    expect(rows.find((r) => r['payment_id'] === 'pay_12')).toMatchObject({
+      status: 'refunded',
+      raw_status: 'succeeded',
+      payment_type: 'cash',
+      total_refunded: 200,
+      total_credited: 0,
+      is_credited: false,
+      net_sales: 0,
+    });
     const retail = rows.find((r) => r['payment_id'] === 'pay_09')!;
     expect(retail['units']).toBe(4);
     expect(retail['tax']).toBe(1.2);
@@ -357,7 +507,8 @@ describe('Row builders over the mock Partner API', () => {
       instructor_name: 'Jordan Placeholder',
       location_name: 'Main Street Studio',
       client_name: 'Avery Sample',
-      status: 'checkedIn',
+      status: 'Checked In',
+      status_code: 'checkedIn',
       status_label: 'Checked In',
       checked_in: true,
       is_visit: true,
@@ -365,21 +516,46 @@ describe('Row builders over the mock Partner API', () => {
       payment_method: 'membership',
       reservation_type: 'subscription',
     });
+    expect(byId.get('res_p1a')!['class_time']).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/,
+    );
     expect(byId.get('res_p1b')).toMatchObject({
-      status: 'booked',
+      status: 'No Show',
+      status_code: 'booked',
       status_label: 'No Show',
       is_visit: false,
     });
     expect(byId.get('res_p1c')).toMatchObject({
-      status: 'canceled',
+      status: 'Late Canceled',
+      status_code: 'canceled',
       status_label: 'Late Canceled',
       late_cancel: true,
       package_name: '10 Class Pack',
     });
     expect(byId.get('res_p2b')).toMatchObject({
-      status: 'waitlisted',
+      status: 'Waitlisted',
+      status_code: 'waitlisted',
       instructor_name: 'Riley Fixture',
     });
+  });
+
+  it('should name instructors removed from the studio from the export, else label them', async () => {
+    // ins_1 leaves the instructor list; res_p1a's export row still names them.
+    fixtures.instructors = fixtures.instructors.filter(
+      (i) => i['id'] !== 'ins_1',
+    );
+    const ctx = await getStudioContext();
+    const set = await reservationRows(lastDays(6), ctx);
+    const past1 = set.rows.filter((r) => r['class_id'] === 'cls_past1');
+    expect(past1.length).toBeGreaterThan(0);
+    past1.forEach((r) =>
+      expect(r['instructor_name']).toBe('Jordan Placeholder'),
+    );
+    // Without the export there is nothing to learn from.
+    const bare = await reservationRows(lastDays(6), ctx, { enrich: false });
+    expect(
+      bare.rows.find((r) => r['class_id'] === 'cls_past1')!['instructor_name'],
+    ).toBe('Unknown instructor (ins_1)');
   });
 
   it('should include canceled classes only when asked, and filter classes', async () => {
@@ -436,7 +612,7 @@ describe('Row builders over the mock Partner API', () => {
       day_of_week: 'Thursday',
       hour: 22,
       instructor_id: 'ins_1',
-      instructor_name: 'Jordan Placeholder, ins_unknown',
+      instructor_name: 'Jordan Placeholder, Unknown instructor (ins_unknown)',
       location_name: null,
       room_id: null,
     });

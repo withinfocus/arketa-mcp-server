@@ -247,11 +247,36 @@ export function reportIds(data) {
     return [...found].sort();
 }
 
+/** The first row of a run_report response (either server's shape). */
+const firstRow = (data) =>
+    Array.isArray(data?.rows) &&
+    data.rows[0] &&
+    typeof data.rows[0] === "object"
+        ? data.rows[0]
+        : undefined;
+
+/**
+ * Row field names as `field:<name>` metrics, so a renamed or missing field
+ * shows up as a difference. Only names are kept, never values. `aliases`
+ * (local only, from describe_report's fieldAliases) are names run_report
+ * also accepts, so they count as present.
+ */
+function fieldMetrics(row, aliases = {}) {
+    const out = {};
+    if (!row) return out;
+    for (const key of Object.keys(row)) out[`field:${key}`] = "present";
+    for (const [alias, target] of Object.entries(aliases)) {
+        if (target in row) out[`field:${alias}`] = "present";
+    }
+    return out;
+}
+
 /**
  * Runs one report for the month, falling back to no date range when the
- * report rejects one (snapshot reports).
+ * report rejects one (snapshot reports). With `withAliases`, also reads the
+ * report's fieldAliases from describe_report (this server's extension).
  */
-export async function runReportCase(s, report, ctx) {
+export async function runReportCase(s, report, ctx, withAliases = false) {
     let { data } = await s.call("run_report", {
         report,
         ...ctx.month,
@@ -266,5 +291,14 @@ export async function runReportCase(s, report, ctx) {
         }
     }
     if (errorOf(data)) return { error: String(errorOf(data)).slice(0, 160) };
-    return { range, ...reportMetrics(data) };
+    let aliases = {};
+    if (withAliases) {
+        const described = await s.call("describe_report", { report });
+        aliases = described.data?.fieldAliases ?? {};
+    }
+    return {
+        range,
+        ...reportMetrics(data),
+        ...fieldMetrics(firstRow(data), aliases),
+    };
 }

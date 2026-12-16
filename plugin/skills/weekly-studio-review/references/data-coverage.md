@@ -4,26 +4,29 @@ This server reads one studio's data through Arketa's public Partner API. That AP
 
 ## Not available
 
-| Gap                                     | What to say or use instead                                                                                                                                             |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Processing fees, net revenue after fees | Report gross revenue and revenue after refunds (`studio_kpis` gives both). Never subtract a guessed fee rate.                                                          |
-| MRR and MRR history                     | `studio_kpis` gives recurring revenue at list price per billing period. Call it "recurring revenue at list price", not MRR: billing cadence isn't known.               |
-| Billing cadence of an offering          | Unknown. Don't assume monthly, weekly or annual billing.                                                                                                               |
-| Scheduled cancellations                 | The API leaves cancel dates empty on most active memberships, so a member who asked to cancel usually doesn't show until the membership ends. Say the list is partial. |
-| Pause details on active memberships     | Pause dates lag Arketa and can be wrong. `subscriptionsPaused` is a hint; tell the owner to confirm in the dashboard before acting.                                    |
-| Contract end dates                      | Not in the API. On an active membership the end date is only the current billing period's end.                                                                         |
-| Sales per class, revenue projections    | Payments aren't linked to classes or billing schedules. Use attendance reports for class performance.                                                                  |
-| Gift cards, account credit balances     | Not in the API.                                                                                                                                                        |
-| Substitute (sub) requests               | Not in the API. `schedule_attention` lists classes with no teacher, which is the closest signal.                                                                       |
-| Open invoices, decline codes            | Not in the API. Failed payments come from `salesFailedInvoicePayments`, dated by when the payment was created.                                                         |
-| Refund dates and reasons                | Refunds are dated by the original payment.                                                                                                                             |
-| Segments, churn-risk scores             | Arketa's segments and studio retention rules aren't exposed. Use client tags (`find_clients_by_tag_or_segment`) and the rules `clients_at_risk` returns.               |
+| Gap                                     | What to say or use instead                                                                                                                                                                  |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Processing fees, net revenue after fees | Report gross revenue and revenue after refunds (`studio_kpis` gives both). Never subtract a guessed fee rate.                                                                               |
+| MRR and MRR history                     | `studio_kpis` gives recurring revenue at list price per billing period. Call it "recurring revenue at list price", not MRR.                                                                 |
+| Billing cadence                         | The membership reports' `interval` is worked out from the gaps between a member's charges. When it's null (free plans, first billing period), the cadence is unknown: don't assume monthly. |
+| Scheduled cancellations                 | The API leaves cancel dates empty on most active memberships, so a member who asked to cancel usually doesn't show until the membership ends. Say the list is partial.                      |
+| Pause details on active memberships     | Pause dates lag Arketa and can be wrong. `subscriptionsPaused` is a hint; tell the owner to confirm in the dashboard before acting.                                                         |
+| Contract end dates                      | Not in the API. On an active membership the end date is only the current billing period's end.                                                                                              |
+| Sales per class, revenue projections    | Payments aren't linked to classes or billing schedules. Use attendance reports for class performance.                                                                                       |
+| Gift cards, account credit balances     | Not in the API.                                                                                                                                                                             |
+| Substitute (sub) requests               | Not in the API. `schedule_attention` lists classes with no teacher, which is the closest signal.                                                                                            |
+| Who taught a sub-taught class           | The API keeps the scheduled instructor, so per-instructor counts credit the original teacher, not the sub. Say so when comparing instructors.                                               |
+| Open invoices, decline codes            | Not in the API. Failed payments come from `salesFailedInvoicePayments`, dated by when the payment was created.                                                                              |
+| Refund dates and reasons                | Refunds are dated by the original payment.                                                                                                                                                  |
+| Card refunds                            | Refunds to the card aren't in the API. Refunds to account credit show as `credited` with `total_credited`, and don't reduce net sales. Say refund totals cover cash refunds only.           |
+| Segments, churn-risk scores             | Arketa's segments and studio retention rules aren't exposed. Use client tags (`find_clients_by_tag_or_segment`) and the rules `clients_at_risk` returns.                                    |
 
 ## Heuristics to name when they matter
 
 - **Intro offers are recognized by name** (intro, first-timer, new student, trial, "21 Days for $49"). An intro offer with an unusual name is missed; a regular pack with "trial" in its name is counted. Say so when an intro figure drives a decision.
 - **Prices are list prices.** Membership and pack prices are the public list price, not what the client actually paid after discounts.
 - **Visits follow Arketa's rule.** At a studio that checks clients in, a visit is a check-in. At one that doesn't, a past booking that wasn't canceled counts too.
+- **Removed instructors** are named from past bookings. If no booking names them, they show as "Unknown instructor (id)".
 - **Tips** are payments whose category or name mentions a tip. Tips added on top of another purchase aren't split out, so tip totals can run low.
 
 ## Rules for every answer

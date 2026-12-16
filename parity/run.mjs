@@ -5,8 +5,8 @@
 //   node --env-file=.env parity/run.mjs --local-only # local only, no sign-in
 //   node --env-file=.env parity/run.mjs --month 2026-11
 //
-// Writes parity/out/<timestamp>/{local,hosted}.json and report.md (metrics
-// and ids only, no client names). Exits 1 when an unexplained difference is
+// Writes parity/out/<timestamp>/{local,hosted}.json and report.md (metrics,
+// ids and row field names only, no client names). Exits 1 when an unexplained difference is
 // found, so it can gate a manual release check.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -86,7 +86,7 @@ async function collect(server, name, ctx, reportList) {
         const caseId = `report:${id}`;
         if (only && !only.test(caseId)) continue;
         log(`  ${name}: ${caseId}`);
-        out[caseId] = await runReportCase(server, id, ctx);
+        out[caseId] = await runReportCase(server, id, ctx, name === "local");
     }
     return out;
 }
@@ -123,15 +123,21 @@ function setDetail(h, l) {
     return `${h.ids.length - hostedOnly.length} shared; hosted only: ${hostedOnly.join(", ") || "none"}; local only: ${localOnly.join(", ") || "none"}`;
 }
 
+const isField = (metric) => metric.startsWith("field:");
+const hasFields = (out) => Object.keys(out).some(isField);
+
 function compare(hosted, local) {
     const rows = [];
     const cases = [...new Set([...Object.keys(hosted), ...Object.keys(local)])];
     for (const caseId of cases) {
         const h = hosted[caseId] ?? {};
         const l = local[caseId] ?? {};
+        // Field names can only be compared when both sides returned a row.
+        const compareFields = hasFields(h) && hasFields(l);
         const metrics = [...new Set([...Object.keys(h), ...Object.keys(l)])];
         for (const metric of metrics) {
             if (metric === "range") continue;
+            if (isField(metric) && !compareFields) continue;
             const hv = h[metric];
             const lv = l[metric];
             let status;
@@ -225,9 +231,15 @@ function markdown(ctx, rows, tools, stamp) {
         rows.filter((r) => r.status !== "match" && r.gap),
         true,
     );
+    // Matching field names are counted above but not listed.
     table(
         "Matches",
-        rows.filter((r) => r.status === "match" && r.caseId !== "tools"),
+        rows.filter(
+            (r) =>
+                r.status === "match" &&
+                r.caseId !== "tools" &&
+                !isField(r.metric),
+        ),
         false,
     );
     return lines.join("\n");

@@ -1,6 +1,8 @@
 # Arketa MCP Server
 
-A Model Context Protocol (MCP) server that provides access to a fitness studio's [Arketa](https://www.arketa.com) data through Arketa's public Partner API. Enables AI assistants and other MCP clients to answer studio questions about sales, attendance, memberships, clients and the schedule, using your studio's own API key. It mirrors the tools of Arketa's hosted Reporting MCP, so you don't need Arketa's AI plan.
+A Model Context Protocol (MCP) server that provides access to a fitness studio's [Arketa](https://www.arketa.com) data through Arketa's public Partner API.
+
+It lets AI assistants and other MCP clients answer studio questions about sales, attendance, memberships, clients and the schedule, using your studio's own API key. It mirrors the tools of Arketa's hosted Reporting MCP, so you don't need Arketa's AI plan.
 
 It's a community project. Arketa doesn't build or support it.
 
@@ -42,19 +44,26 @@ Skills are served through the [MCP Skills extension](https://modelcontextprotoco
 
 ## Differences from Arketa's Reporting MCP
 
-Most results match the hosted server exactly: revenue, payments, refunds, bookings, attendance, late cancels, new leads and clients, schedule fill, class attendance, first and last visits, retention, intro offer sales, past-due members, lapsed regulars and cold intro offers. These are the differences, checked against the hosted server with the [parity harness](parity/README.md).
+Most results match the hosted server exactly: revenue, payments, account credits, bookings, attendance, late cancels, new leads and clients, schedule fill, class attendance, first and last visits, retention, intro offer sales, past-due members, lapsed regulars and cold intro offers. These are the differences, checked against the hosted server with the [parity harness](parity/README.md).
 
 ### What the Partner API doesn't have
 
-- No processing fees or tax amounts, so there's no net revenue after fees. `netRevenue`, fee, tax and net-of-fee columns are missing, and revenue is gross or after refunds.
-- No MRR or billing schedules, so these reports aren't available: MRR by month and by plan, revenue projections and subscription payments. Draft and $0 membership invoices are missing from `subscriptionsRenewals`.
+- No processing fees or tax amounts, so there's no net revenue after fees. Hosted's `netRevenue` subtracts transaction fees and tax; here fee, tax and net-of-fee columns are missing, and revenue is gross or after refunds.
+- No card refunds. On card payments the Partner API's `amount_refunded` holds only money refunded to account credit:
+  - Those payments show as `credited` with `total_credited`, as on the hosted server, and don't reduce net sales.
+  - A refund to the card leaves `amount_refunded` at 0, so card refunds are missing from `total_refunded` and from `refunds` in `sales_summary` and `studio_kpis`. Cash refunds are counted.
+- No MRR or billing schedules:
+  - These reports aren't available: MRR by month and by plan, revenue projections and subscription payments. Draft and $0 membership invoices are missing from `subscriptionsRenewals`.
+  - The membership reports' `interval` is worked out from the gaps between a member's charges, so it's null for free plans, memberships still in their first period and charges billed to a family member.
 - No scheduled cancellations, pauses or contract end dates on active memberships:
   - `clients_at_risk` and `studio_brief` can't flag `cancel_pending` (unless the API gives a cancel date) or `contract_ending`.
-  - `subscriptionsToCancel`, `subscriptionsCancelled` and `subscriptionsPaused` undercount.
+  - `subscriptionsToCancel`, `subscriptionsCancelled` and `subscriptionsPaused` undercount. Hosted counts a cancellation as soon as it's scheduled; here it shows only once the membership ends.
 - No studio churn rules or dunning outcomes, so there's no `churn_risk` or `past_due_lost`.
-- No sales-by-class, facility check-ins, account credit, gift cards or Arketa's internal retention report, so those reports return a reason and an alternative instead.
+- No sales-by-class, facility check-ins, account credit balances, gift cards or Arketa's internal retention report, so those reports return a reason and an alternative instead.
 - No family accounts or credit history: `get_family_accounts`, `get_client_credit_history` and `request_capability` aren't available.
 - The offerings endpoint returns nothing, so `list_offerings` rebuilds the catalog from purchase history, without billing cadence. Services carry only name, type and duration.
+- No substitute teachers. A class keeps the instructor it was scheduled with, and hosted credits the sub who taught it, so per-instructor visit counts can differ.
+- Instructors removed from the studio drop out of the instructor list. Reports take their names from past bookings, or show "Unknown instructor (id)" when there are none.
 - No referrer on clients, so clients added by staff show as "Added by staff" instead of a traffic source.
 - No revenue estimate per visit, so attendance reports have no estimated revenue columns.
 - A few drop-in purchases that Arketa's own reports show are missing from the Partner API.
@@ -62,10 +71,18 @@ Most results match the hosted server exactly: revenue, payments, refunds, bookin
 ### Deliberate differences
 
 - "Subscription update" payments count once; hosted counts them twice in sales by category and by pricing option.
-- Intro offers last their real length, e.g. 21 days. Hosted treats them as 7 days, which changes `intro_expiring` and intro booking counts.
+- Intro offers last their real length, e.g. 21 days. Hosted treats them as 7 days, which changes `intro_expiring` and `introOffersAll`'s booking count. `introOffersAll` has no `total_percent_converted`; `introOfferConversion` gives the rate.
 - `intro_stalled` can list a few more people, because hosted also uses an internal eligibility flag.
 - Intro offers are recognized by their name.
 - `studio_brief` lists every finding it supports, where hosted shows at most five.
+- Some row fields have different names. `run_report` accepts hosted's names in `fields`, filters and `dateField` where there's a match, and `describe_report` lists them as `fieldAliases`:
+  - `clientsFirstVisit`: `name`, `email` and `creation_date`.
+  - The sales reports: `email`.
+  - The membership reports: `id`, `subscription_id`, `subscription_created_date` and `next_renewal_date`.
+  - Other fields hosted has, such as client billing details, aren't in the Partner API.
+- In the booking reports `status` is hosted's label (`No Show`, `Late Canceled`); `status_code` is the short code. A filter value that isn't valid for the field fails with an error that names the other field.
+- Report timestamps use the studio's UTC offset (`2026-11-01T09:00:00-05:00`), as on the hosted server.
+- The payment reports follow hosted's field meanings: `category` is the array of category keys and `normalized_category` its label, and `payment_type` says `card` where the Partner API says `stripe` (kept in `raw_payment_type`). Filters on either category field accept keys or labels.
 
 ### Speed
 

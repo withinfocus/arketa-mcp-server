@@ -70,6 +70,20 @@ export function localDateTime(date: Date, tz: string): string {
   return `${localDate(date, tz)} ${time}`;
 }
 
+/**
+ * ISO 8601 in `tz` with its UTC offset, as Arketa's reports write times
+ * (`2026-11-01T09:00:00-05:00`). Seconds are kept; milliseconds dropped.
+ */
+export function isoLocal(date: Date, tz: string): string {
+  const offsetMin = Math.round(tzOffsetMs(date, tz) / 60_000);
+  const local = new Date(date.getTime() + offsetMin * 60_000);
+  const sign = offsetMin < 0 ? '-' : '+';
+  const abs = Math.abs(offsetMin);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  return `${local.toISOString().slice(0, 19)}${sign}${hh}:${mm}`;
+}
+
 /** English weekday name of `date` in `tz`. */
 export function localWeekday(date: Date, tz: string): string {
   return new Intl.DateTimeFormat('en-US', {

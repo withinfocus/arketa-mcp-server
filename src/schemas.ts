@@ -431,6 +431,7 @@ export const RosterEntrySchema = z.looseObject({
     .looseObject({
       first_name: nstr,
       last_name: nstr,
+      email: nstr,
       phone: nstr,
       date_of_birth: nstr,
       gender: nstr,
@@ -469,6 +470,9 @@ export const ReservationReportSchema = z.looseObject({
   estimated_net_revenue: z.number().nullish(),
   late_cancel: z.boolean().nullish(),
   canceled_at: nstr,
+  canceled_by: nstr,
+  coupon_code: nstr,
+  location_address: nstr,
   checked_in_at: nstr,
   milestone: z.number().nullish(),
 });

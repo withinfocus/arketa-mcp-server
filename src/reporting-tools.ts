@@ -47,10 +47,14 @@ import {
   isIntroOffer,
   isLateCancel,
   isUnlimitedCredits,
+  isCollectedRow,
+  instructorName,
   paymentRows,
+  paymentStatus,
   purchasePrice,
   reservationRows,
   rosterStatus,
+  splitRefund,
 } from './datasets.js';
 import {
   describeReport,
@@ -1385,7 +1389,7 @@ export const reportingTools: RunToolDefinition[] = [
               ? localDateTime(new Date(r.starts_at), ctx.timezone)
               : null,
             instructors: c
-              ? c.instructor_ids.map((id) => ctx.instructorNames.get(id) ?? id)
+              ? c.instructor_ids.map((id) => instructorName(id, ctx))
               : null,
             location: c?.location_id
               ? (ctx.locationNames.get(c.location_id) ?? null)
@@ -1453,7 +1457,12 @@ export const reportingTools: RunToolDefinition[] = [
               (sum, p) =>
                 sum +
                 toMajor(
-                  (p.amount ?? 0) - (p.amount_refunded ?? 0),
+                  (p.amount ?? 0) -
+                    splitRefund(
+                      p.payment_type,
+                      p.status,
+                      p.amount_refunded ?? 0,
+                    ).refunded,
                   p.currency ?? ctx.currency,
                 ),
               0,
@@ -1646,12 +1655,19 @@ export const reportingTools: RunToolDefinition[] = [
       }
       const p = await getPayment(id);
       const currency = p.currency?.toUpperCase() || ctx.currency;
+      const amount = p.amount_dollars ?? toMajor(p.amount, currency);
+      const { refunded, credited } = splitRefund(
+        p.payment_type,
+        p.status,
+        p.amount_refunded_dollars ?? toMajor(p.amount_refunded, currency),
+      );
       return {
         paymentId: p.id,
-        status: p.status ?? null,
-        amount: p.amount_dollars ?? toMajor(p.amount, currency),
-        amountRefunded:
-          p.amount_refunded_dollars ?? toMajor(p.amount_refunded, currency),
+        status: paymentStatus(p.status, amount, refunded, credited),
+        rawStatus: p.status ?? null,
+        amount,
+        amountRefunded: refunded,
+        amountCredited: credited,
         tax: p.tax ?? null,
         currency,
         createdAt: p.created_at ?? null,
@@ -1670,6 +1686,7 @@ export const reportingTools: RunToolDefinition[] = [
         client: p.client ?? null,
         coverageNotes: [
           'Category, pricing option, channel, seller and invoice id are undocumented Partner API fields, null when Arketa omits them. Family-account billing links are not in the Partner API.',
+          "On card payments the Partner API's amount_refunded is the amount refunded to account credit, reported here as amountCredited (status 'credited'). Card refunds made in Stripe are not in the Partner API, so amountRefunded only covers cash and other non-card refunds.",
         ],
       };
     },
@@ -1824,11 +1841,15 @@ export const reportingTools: RunToolDefinition[] = [
           reportCount('clientsFirstVisit', range),
           introConversion(range),
         ]);
-        const successful = payments.rows.filter((r) =>
-          isSuccessfulPayment(r['status'] as string),
-        );
+        // Gross is salesSuccessful's total, as in Arketa: fully refunded
+        // payments are left out, partly refunded ones are kept.
+        const successful = payments.rows.filter(isCollectedRow);
         const gross = successful.reduce(
           (s, r) => s + (r['total_amount'] as number),
+          0,
+        );
+        const afterRefunds = successful.reduce(
+          (s, r) => s + (r['net_sales'] as number),
           0,
         );
         const refunds = payments.rows.reduce(
@@ -1844,10 +1865,10 @@ export const reportingTools: RunToolDefinition[] = [
           values: {
             grossRevenue: roundMoney(gross),
             refunds: roundMoney(refunds),
-            revenueAfterRefunds: roundMoney(gross - refunds),
+            revenueAfterRefunds: roundMoney(afterRefunds),
             payments: successful.length,
             bookings: reservations.rows.filter(
-              (r) => r['status'] !== 'waitlisted',
+              (r) => r['status_code'] !== 'waitlisted',
             ).length,
             attendance: reservations.rows.filter((r) => r['is_visit']).length,
             lateCancels: reservations.rows.filter((r) => r['late_cancel'])
@@ -1895,7 +1916,7 @@ export const reportingTools: RunToolDefinition[] = [
         omitted: ['netRevenue', 'mrrByMonth'],
         truncated: now.truncated || Boolean(before?.truncated),
         coverageNotes: [
-          "grossRevenue is successful payments. Arketa's netRevenue also subtracts processing fees, which the Partner API does not give, so revenueAfterRefunds (gross minus refunds) is reported instead.",
+          "grossRevenue is salesSuccessful's total, as in Arketa: collected payments, including ones refunded to account credit, without fully refunded ones. Arketa's netRevenue subtracts transaction fees and tax, which the Partner API does not give, so revenueAfterRefunds (gross less partial refunds) is reported instead. refunds is all money returned, for cash and other non-card payments: account credits are not refunds, and card refunds made in Stripe are not in the Partner API.",
           "bookings counts every reservation for classes in the period, canceled ones included, as Arketa does; attendance counts visits by Arketa's rule (check-ins at a studio that checks in).",
           "newLeads is client records created in the period; newClients is clients whose first visit was in the period (Arketa's milestone 1); newSubscriptions uses the membership start date.",
           'introConversionRate is the share of intro offers started in the period whose client has since bought a membership or pack; intro offers are recognized by name.',
@@ -1979,21 +2000,23 @@ export const reportingTools: RunToolDefinition[] = [
       };
       const isTip = (r: Row) =>
         [
-          ...((r['normalized_category'] as string[]) ?? []),
+          ...((r['category'] as string[]) ?? []),
           ...((r['offering_name'] as string[]) ?? []),
         ].some((v) => /\btips?\b|gratuity/i.test(String(v)));
       const totalsFor = async (range: DateRange) => {
         const { rows, truncated } = await paymentRows(range, ctx);
-        const ok = rows.filter((r) =>
-          isSuccessfulPayment(r['status'] as string),
-        );
+        const ok = rows.filter(isCollectedRow);
         const refunded = rows.filter(
           (r) => (r['total_refunded'] as number) > 0,
+        );
+        const credited = rows.filter(
+          (r) => (r['total_credited'] as number) > 0,
         );
         const tips = ok.filter(isTip);
         return {
           truncated,
           refunded,
+          credited,
           tips,
           totals: {
             gross: roundMoney(
@@ -2064,6 +2087,15 @@ export const reportingTools: RunToolDefinition[] = [
                       key,
                       amount: roundMoney(amount),
                     })),
+                  credited: {
+                    total: roundMoney(
+                      now.credited.reduce(
+                        (s, r) => s + (r['total_credited'] as number),
+                        0,
+                      ),
+                    ),
+                    count: now.credited.length,
+                  },
                 },
               }
             : {}),
@@ -2087,6 +2119,7 @@ export const reportingTools: RunToolDefinition[] = [
           'Category and pricing option match salesByCategory and salesByPricingOption: successful product sales, counted in units. Arketa counts some mid-cycle membership changes as two sales, so a membership count can be one lower here.',
           "Source is revenue by the client's acquisition source, windowed by when the client was created (payments counted through today), as in salesBySource.",
           'Refunds are dated by the original payment date (the Partner API has no refund date). Tips are payments whose category or offering mentions a tip.',
+          'Refunds are money returned to the client; payments refunded to account credit are counted separately under refunds.credited, as Arketa leaves them out of refunds. Card refunds made in Stripe are not in the Partner API, so card refunds are missing from refunds.',
         ],
         sources: ['Arketa Partner API GET /payments, /clients'],
       };

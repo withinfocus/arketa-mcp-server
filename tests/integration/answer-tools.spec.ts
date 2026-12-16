@@ -157,6 +157,8 @@ test.describe('Answer tools against the mock Partner API', () => {
       change: 285,
       changePercent: 95,
     });
+    // A cash refund; the card payment's account credit is not a refund.
+    expect(kpis['metrics']['refunds']['value']).toBe(200);
     expect(kpis['metrics']['attendance']['value']).toBe(2);
     expect(kpis['current']['activeMemberships']).toBe(4);
   });
@@ -170,7 +172,11 @@ test.describe('Answer tools against the mock Partner API', () => {
     });
     expect(sales['totals']['gross']).toEqual({ value: 585 });
     expect(sales['breakdowns']['category']['total']).toBe(560);
-    expect(sales['breakdowns']['refunds']['count']).toBe(2);
+    expect(sales['breakdowns']['refunds']).toMatchObject({
+      total: 200,
+      count: 1,
+      credited: { total: 50, count: 1 },
+    });
   });
 
   test('find_payment should find a charge by invoice id', async ({

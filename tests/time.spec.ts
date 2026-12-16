@@ -4,6 +4,7 @@ import {
   addMonths,
   comparisonRange,
   isValidTimeZone,
+  isoLocal,
   localDate,
   localDateTime,
   localHour,
@@ -75,6 +76,21 @@ describe('Time helpers', () => {
       expect(localWeekday(late, NY)).toBe('Thursday');
       expect(localHour(late, NY)).toBe(22);
       expect(localHour(new Date('2026-01-15T05:00:00Z'), NY)).toBe(0);
+    });
+
+    it('should write ISO times with the studio offset, as Arketa does', () => {
+      expect(isoLocal(new Date('2026-11-01T14:00:00.000Z'), NY)).toBe(
+        '2026-11-01T09:00:00-05:00',
+      );
+      // Daylight saving time.
+      expect(isoLocal(new Date('2026-07-01T13:00:00Z'), NY)).toBe(
+        '2026-07-01T09:00:00-04:00',
+      );
+      expect(isoLocal(late, NY)).toBe('2026-01-15T22:30:00-05:00');
+      expect(isoLocal(late, 'UTC')).toBe('2026-01-16T03:30:00+00:00');
+      expect(isoLocal(late, 'Asia/Kolkata')).toBe('2026-01-16T09:00:00+05:30');
+      // The same instant either way.
+      expect(new Date(isoLocal(late, NY)).getTime()).toBe(late.getTime());
     });
 
     it('should validate timezone names', () => {
