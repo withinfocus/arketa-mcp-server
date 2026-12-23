@@ -2,7 +2,7 @@
   "mcpServers": {
     "arketa": {
       "command": "npx",
-      "args": ["-y", "@withinfocus/arketa-mcp-server@1.0.0"],
+      "args": ["-y", "@withinfocus/arketa-mcp-server@1.0.1"],
       "env": {
         "ARKETA_API_KEY": "${user_config.arketa_api_key}",
         "ARKETA_PARTNER_ID": "${user_config.arketa_partner_id}",
