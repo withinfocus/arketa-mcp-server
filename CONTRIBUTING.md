@@ -46,9 +46,10 @@ pnpm run build
 
 ```bash
 pnpm run build                    # Build TypeScript to dist/
-pnpm run lint                     # Run ESLint and Prettier
+pnpm run lint                     # Run Oxlint and Prettier
 pnpm run lint:fix                 # Auto-fix linting issues
-pnpm test                         # Run Jest unit tests
+pnpm run typecheck                # Type-check the source and tests
+pnpm test                         # Run Vitest unit tests
 pnpm run test:watch               # Run tests in watch mode
 pnpm run test:integration         # Run Playwright integration tests
 pnpm run test:integration:ui      # Run with Playwright UI
@@ -62,7 +63,7 @@ pnpm run parity                   # Compare with Arketa's hosted Reporting MCP
 
 ## Testing
 
-### Unit Tests (Jest)
+### Unit Tests (Vitest)
 
 ```bash
 pnpm test                 # Run once
@@ -167,10 +168,10 @@ Skills live in `skills/<name>/SKILL.md`, with shared references kept once in `sk
 ## Code Standards
 
 - TypeScript with strict type checking
-- ESLint for code quality
+- Oxlint for code quality
 - Prettier for formatting
 - A pre-commit hook in `.githooks/` that formats and lints staged files (enable it with `git config include.path ../.githooks.gitconfig`)
-- Jest for unit testing
+- Vitest for unit testing
 - Playwright for integration testing
 
 ## Submitting Changes

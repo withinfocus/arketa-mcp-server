@@ -1,4 +1,4 @@
-import { describe, it, expect, jest } from '@jest/globals';
+import { describe, it, expect, vi } from 'vitest';
 import { McpServer } from '@modelcontextprotocol/server';
 import type { SkillCatalog } from '@modelcontextprotocol/server/ext/skills';
 import {
@@ -31,7 +31,7 @@ describe('createServer', () => {
   });
 
   it('should attach a skills catalog when one is given', () => {
-    const attach = jest.fn();
+    const attach = vi.fn();
     const skills = { attach } as unknown as SkillCatalog;
 
     const server = createServer('1.2.3', { skills });

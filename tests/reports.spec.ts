@@ -1,11 +1,4 @@
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterEach,
-  jest,
-} from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { clearCache } from '../src/data.js';
 import {
   describeReport,
@@ -246,12 +239,12 @@ describe('runReport over the mock Partner API', () => {
     clearCache();
     fixtures = buildFixtures();
     restore = installMockApi(fixtures);
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
     restore();
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('argument checks', () => {

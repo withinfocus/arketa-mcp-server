@@ -60,7 +60,7 @@ export const test = base.extend<
 >({
   // One synthetic Partner API per worker, on a random local port.
   mockApi: [
-    // eslint-disable-next-line no-empty-pattern
+    // oxlint-disable-next-line no-empty-pattern
     async ({}, use) => {
       const api = await startMockApi();
       await use(api);

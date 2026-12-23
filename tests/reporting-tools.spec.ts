@@ -6,8 +6,8 @@ import {
   afterAll,
   beforeEach,
   afterEach,
-  jest,
-} from '@jest/globals';
+  vi,
+} from 'vitest';
 import type { Client } from '@modelcontextprotocol/client';
 import { clearCache } from '../src/data.js';
 import { addDays, localDate } from '../src/time.js';
@@ -19,7 +19,7 @@ import {
   installMockApi,
 } from './mock-arketa.js';
 
-type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
 type TextResult = {
   content: Array<{ type: string; text: string }>;
   isError?: boolean;
@@ -67,12 +67,12 @@ describe('Answer tools', () => {
     clearCache();
     fixtures = buildFixtures();
     restore = installMockApi(fixtures);
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
     restore();
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('operating configuration', () => {
