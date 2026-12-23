@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { z } from 'zod';
 import type { Client, Tool } from '@modelcontextprotocol/client';
 import { reportingTools } from '../src/reporting-tools.js';

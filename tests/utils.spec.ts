@@ -1,11 +1,4 @@
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterEach,
-  jest,
-} from '@jest/globals';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   ArketaApiError,
   DEFAULT_API_BASE_URL,
@@ -24,7 +17,7 @@ import {
   writesEnabled,
 } from '../src/utils.js';
 
-const mockFetch = jest.fn<typeof fetch>();
+const mockFetch = vi.fn<typeof fetch>();
 
 const json = (
   body: unknown,
@@ -47,7 +40,7 @@ describe('Utility functions', () => {
     process.env['ARKETA_API_KEY'] = 'unit-key';
     process.env['ARKETA_PARTNER_ID'] = 'partner-1';
     delete process.env['ARKETA_API_BASE_URL'];
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -55,7 +48,7 @@ describe('Utility functions', () => {
     delete process.env['ARKETA_API_KEY'];
     delete process.env['ARKETA_PARTNER_ID'];
     delete process.env['ARKETA_API_BASE_URL'];
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('configuration', () => {
@@ -374,7 +367,7 @@ describe('Utility functions', () => {
     });
 
     it('should log to stderr, never stdout', async () => {
-      const stdout = jest.spyOn(console, 'log').mockImplementation(() => {});
+      const stdout = vi.spyOn(console, 'log').mockImplementation(() => {});
       await log('info', 'hello');
       expect(console.error).toHaveBeenCalledWith('[info]', 'hello');
       expect(stdout).not.toHaveBeenCalled();

@@ -67,7 +67,7 @@ An MCP server for one fitness studio's Arketa data, built only on Arketa's publi
 
 ## Tests
 
-- **Unit tests (Jest, `tests/*.spec.ts`):**
+- **Unit tests (Vitest, `tests/*.spec.ts`):**
   - tool table and listing, handlers, server, schemas, utils, time, data, datasets, reports and the reporting tools;
   - `tests/in-memory-client.ts` connects an SDK client to `createServer()`;
   - `tests/mock-arketa.ts` holds synthetic Partner API data.
@@ -80,7 +80,8 @@ An MCP server for one fitness studio's Arketa data, built only on Arketa's publi
 
 ```bash
 pnpm run build
-pnpm run lint               # eslint + prettier --check
+pnpm run lint               # oxlint + prettier --check
+pnpm run typecheck          # source and tests; Vitest does not check types
 pnpm test
 pnpm run test:integration
 pnpm run test:all

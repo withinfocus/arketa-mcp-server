@@ -1,6 +1,6 @@
 import { test, expect } from './setup.js';
 
-type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>; // oxlint-disable-line typescript/no-explicit-any
 
 const localDay = (offsetDays = 0) =>
   new Intl.DateTimeFormat('en-CA', {

@@ -6,8 +6,8 @@ import {
   afterAll,
   beforeEach,
   afterEach,
-  jest,
-} from '@jest/globals';
+  vi,
+} from 'vitest';
 import type { Client } from '@modelcontextprotocol/client';
 import { z } from 'zod';
 import { clearCache } from '../src/data.js';
@@ -54,12 +54,12 @@ describe('Handler functions', () => {
     clearCache();
     fixtures = buildFixtures();
     restore = installMockApi(fixtures);
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
     restore();
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
   });
 
   describe('tools/call for Partner API tools', () => {
