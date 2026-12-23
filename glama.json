@@ -1,7 +1,7 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
   "name": "@withinfocus/arketa-mcp-server",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Self-hosted reporting for an Arketa fitness studio, built on Arketa's public Partner API: a weekly brief, clients at risk, KPI scorecards, sales summaries, client overviews, the live schedule and a catalog of sales, attendance, membership and client reports, with 33 read-only tools (write tools are off unless ARKETA_MCP_WRITES=on). Also serves four studio skills over MCP for a weekly review, client retention outreach, a month-end sales review and filling the schedule.",
   "maintainers": ["withinfocus"],
   "homepage": "https://github.com/withinfocus/arketa-mcp-server",
